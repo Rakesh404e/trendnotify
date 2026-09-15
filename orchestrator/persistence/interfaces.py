@@ -1,0 +1,60 @@
+"""Pluggable persistence interfaces for tasks, plans, execution history, and memory."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Mapping, Protocol
+
+from orchestrator.core.task import Task, TaskResult, TaskStatus
+from orchestrator.planning.models import Plan, PlanStatus
+from orchestrator.memory.scoped import MemoryCategory, MemoryItem, MemoryScope
+
+
+class TaskRepository(Protocol):
+    def save_task(self, task: Task, result: TaskResult | None = None) -> None: ...
+    def get_task(self, task_id: str) -> Task | None: ...
+    def list_tasks(
+        self,
+        *,
+        status: TaskStatus | None = None,
+        plan_id: str | None = None,
+    ) -> tuple[Task, ...]: ...
+    def get_unfinished_tasks(self) -> tuple[Task, ...]: ...
+
+
+class PlanRepository(Protocol):
+    def save_plan(self, plan: Plan, summary: str | None = None, synthesis: str | None = None) -> None: ...
+    def get_plan(self, plan_id: str) -> Plan | None: ...
+    def list_plans(self, *, status: PlanStatus | None = None) -> tuple[Plan, ...]: ...
+
+
+class ExecutionHistoryRepository(Protocol):
+    def record_execution(
+        self,
+        *,
+        agent_id: str,
+        task_id: str,
+        status: str,
+        retry_count: int = 0,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        result_summary: str | None = None,
+        error: str | None = None,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None: ...
+    def get_task_history(self, task_id: str) -> tuple[Mapping[str, object], ...]: ...
+    def get_agent_history(self, agent_id: str) -> tuple[Mapping[str, object], ...]: ...
+
+
+class ScopedMemoryRepository(Protocol):
+    def save_memory(self, item: MemoryItem) -> None: ...
+    def get_memory(self, memory_id: str) -> MemoryItem | None: ...
+    def search_memory(
+        self,
+        query: str,
+        *,
+        category: MemoryCategory | None = None,
+        scope: MemoryScope | None = None,
+        scope_id: str | None = None,
+    ) -> tuple[MemoryItem, ...]: ...
+    def delete_memory(self, memory_id: str) -> bool: ...

@@ -1,4 +1,4 @@
-"""Coordinator with centralized authorization, approvals, credentials, and audit."""
+"""Coordinator with centralized authorization, approvals, credentials, audit, and durable state."""
 
 from __future__ import annotations
 
@@ -9,6 +9,18 @@ from typing import Mapping
 from orchestrator.agents.registry import AgentRegistry
 from orchestrator.events.event_bus import Event, InMemoryEventBus
 from orchestrator.memory.memory import InMemoryMemoryStore, MemoryRecord
+from orchestrator.memory.scoped import (
+    MemoryCategory,
+    MemoryItem,
+    MemoryScope,
+    can_access_memory,
+)
+from orchestrator.persistence.interfaces import (
+    ExecutionHistoryRepository,
+    PlanRepository,
+    ScopedMemoryRepository,
+    TaskRepository,
+)
 from orchestrator.scheduler.scheduler import InMemoryTaskQueue
 from orchestrator.security.audit import AuditLogger, InMemoryAuditLogger
 from orchestrator.security.credentials import (
@@ -20,7 +32,7 @@ from orchestrator.security.credentials import (
 from orchestrator.security.redaction import redact_value
 from orchestrator.tools.tool_registry import ToolDefinition, ToolRegistry
 
-from .agent import AgentDescriptor, AgentHandler, AgentStatus
+from .agent import AgentDescriptor, AgentHandler, AgentRole, AgentStatus
 from .policy import ApprovalStore, InMemoryApprovalStore, PolicyEngine
 from .task import Task, TaskResult, TaskStatus
 
@@ -32,7 +44,7 @@ class ApprovalRequired(PermissionError):
 
 
 class Orchestrator:
-    """Coordinates tasks and enforces capability authorization before actions."""
+    """Coordinates tasks, plans, memory, and enforces capability authorization."""
 
     def __init__(
         self,
@@ -46,6 +58,10 @@ class Orchestrator:
         approvals: ApprovalStore | None = None,
         audit: AuditLogger | None = None,
         credentials: CredentialBroker | None = None,
+        task_repo: TaskRepository | None = None,
+        plan_repo: PlanRepository | None = None,
+        history_repo: ExecutionHistoryRepository | None = None,
+        scoped_memory: ScopedMemoryRepository | None = None,
     ) -> None:
         self.policy = policy
         self.agents = agents or AgentRegistry()
@@ -56,6 +72,12 @@ class Orchestrator:
         self.approvals = approvals or InMemoryApprovalStore()
         self.audit = audit or InMemoryAuditLogger()
         self.credentials = credentials or InMemoryCredentialBroker()
+
+        self.task_repo = task_repo
+        self.plan_repo = plan_repo
+        self.history_repo = history_repo
+        self.scoped_memory = scoped_memory
+
         self._tasks: dict[str, Task] = {}
 
     def register_agent(
@@ -77,12 +99,21 @@ class Orchestrator:
         self._tasks[queued.task_id] = queued
         self.queue.enqueue(queued)
         self._record_task_status(queued)
+        if self.task_repo:
+            self.task_repo.save_task(queued)
         self._publish("task.queued", {"task_id": queued.task_id, "title": queued.title})
         logger.info("task queued: %s", queued.task_id)
         return queued
 
     def get_task(self, task_id: str) -> Task | None:
-        return self._tasks.get(task_id)
+        if task_id in self._tasks:
+            return self._tasks[task_id]
+        if self.task_repo:
+            task = self.task_repo.get_task(task_id)
+            if task:
+                self._tasks[task_id] = task
+                return task
+        return None
 
     def get_task_status(self, task_id: str) -> TaskStatus | None:
         task = self.get_task(task_id)
@@ -99,24 +130,152 @@ class Orchestrator:
         cancelled = task.transition(TaskStatus.CANCELLED, error=reason)
         self._tasks[task_id] = cancelled
         self._record_task_status(cancelled)
+        res = TaskResult.cancelled(summary=f"Task cancelled: {reason}", reason=reason)
         self.memory.put(
             MemoryRecord(
                 "task-results",
                 cancelled.task_id,
-                {"status": cancelled.status, "summary": f"Task cancelled: {reason}", "output": {"reason": reason}},
+                {"status": cancelled.status, "summary": res.summary, "output": dict(res.output)},
             )
         )
+        if self.task_repo:
+            self.task_repo.save_task(cancelled, res)
+        if self.history_repo:
+            self.history_repo.record_execution(
+                agent_id=cancelled.assigned_agent_id or "system",
+                task_id=task_id,
+                status=TaskStatus.CANCELLED.value,
+                error=reason,
+            )
         self._publish("task.cancelled", {"task_id": task_id, "reason": reason})
         return cancelled
 
     def cancel_plan(self, plan_id: str, reason: str = "Plan cancelled") -> list[Task]:
         cancelled: list[Task] = []
-        for task in self._tasks.values():
+        for task in list(self._tasks.values()):
             if task.plan_id == plan_id and task.status in (TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.RETRYING):
                 c = self.cancel_task(task.task_id, reason=reason)
                 cancelled.append(c)
         self._publish("plan.cancelled", {"plan_id": plan_id, "reason": reason, "cancelled_count": len(cancelled)})
         return cancelled
+
+    def recover_state(self) -> tuple[Task, ...]:
+        """Recover unfinished tasks after restart and re-enqueue them safely."""
+        if not self.task_repo:
+            return tuple()
+
+        unfinished = self.task_repo.get_unfinished_tasks()
+        recovered: list[Task] = []
+
+        for task in unfinished:
+            # If task was interrupted while RUNNING, reset to QUEUED or RETRYING
+            if task.status == TaskStatus.RUNNING:
+                if task.can_retry():
+                    recovered_task = task.transition(TaskStatus.RETRYING, retry_count=task.retry_count + 1)
+                else:
+                    recovered_task = task.transition(TaskStatus.QUEUED)
+            else:
+                recovered_task = task
+
+            self._tasks[recovered_task.task_id] = recovered_task
+            self.task_repo.save_task(recovered_task)
+            self.queue.enqueue(recovered_task)
+            self._record_task_status(recovered_task)
+            recovered.append(recovered_task)
+
+        self._audit(
+            actor_id="system",
+            action="runtime.recovered",
+            result="succeeded",
+            metadata={"recovered_count": len(recovered)},
+        )
+        self._publish("runtime.recovered", {"recovered_count": len(recovered)})
+        logger.info("Runtime recovered %d unfinished tasks from persistence", len(recovered))
+        return tuple(recovered)
+
+    def store_memory(
+        self,
+        actor_id: str,
+        category: MemoryCategory,
+        scope: MemoryScope,
+        key: str,
+        content: str,
+        *,
+        scope_id: str | None = None,
+        metadata: Mapping[str, object] | None = None,
+    ) -> MemoryItem:
+        """Create and store a scoped, secret-redacted memory item with audit logging."""
+        item = MemoryItem.create(
+            category=category,
+            scope=scope,
+            key=key,
+            content=content,
+            scope_id=scope_id,
+            metadata=metadata,
+            created_by=actor_id,
+        )
+
+        if self.scoped_memory:
+            self.scoped_memory.save_memory(item)
+
+        self.memory.put(
+            MemoryRecord(
+                f"scoped:{category.value}:{scope.value}",
+                f"{scope_id or 'global'}:{key}",
+                {"memory_id": item.memory_id, "content": item.content, "metadata": dict(item.metadata)},
+            )
+        )
+
+        self._audit(
+            actor_id=actor_id,
+            action="memory.store",
+            result="allowed",
+            metadata={"memory_id": item.memory_id, "scope": scope.value, "category": category.value, "key": key},
+        )
+        return item
+
+    def search_memory(
+        self,
+        actor_id: str,
+        query: str,
+        *,
+        category: MemoryCategory | None = None,
+        scope: MemoryScope | None = None,
+        scope_id: str | None = None,
+    ) -> tuple[MemoryItem, ...]:
+        """Search memory with scope-based authorization checks and audit logging."""
+        actor = self.agents.get(actor_id).descriptor
+
+        # Verify access authorization
+        if scope == MemoryScope.AGENT and scope_id != actor.agent_id and actor.role != AgentRole.ORCHESTRATOR:
+            self._audit(
+                actor_id=actor_id,
+                action="memory.search",
+                result="denied",
+                metadata={"reason": "unauthorized_agent_scope", "target_scope_id": scope_id},
+            )
+            raise PermissionError("unauthorized to access private memory of another agent")
+
+        if not self.scoped_memory:
+            return tuple()
+
+        results = self.scoped_memory.search_memory(
+            query,
+            category=category,
+            scope=scope,
+            scope_id=scope_id,
+        )
+
+        # Filter out any items the agent cannot access
+        authorized_items = tuple(item for item in results if can_access_memory(actor, item))
+
+        self._audit(
+            actor_id=actor_id,
+            action="memory.search",
+            result="allowed",
+            metadata={"query": query, "found_count": len(authorized_items)},
+        )
+        return authorized_items
 
     def request_approval(
         self,
@@ -258,7 +417,6 @@ class Orchestrator:
         if task is None:
             return None
 
-        # Select agent matching capabilities and requested role (if any)
         registered = self.agents.select(task.requested_capabilities, role=task.role)
         if registered is None:
             self.queue.enqueue(task)
@@ -270,13 +428,18 @@ class Orchestrator:
         )
         self._tasks[running.task_id] = running
         self._record_task_status(running)
+        if self.task_repo:
+            self.task_repo.save_task(running)
+
         self._publish("task.started", {"task_id": running.task_id, "agent_id": registered.descriptor.agent_id})
 
+        start_time = datetime.now()
         try:
             result = registered.handler.handle(running)  # type: ignore[union-attr]
         except Exception as error:
             error_msg = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
             result = TaskResult.failed("agent execution failed", error=error_msg)
+        end_time = datetime.now()
 
         if result.success:
             completed = running.transition(TaskStatus.SUCCEEDED)
@@ -289,6 +452,19 @@ class Orchestrator:
                     {"status": completed.status, "summary": result.summary, "output": dict(result.output)},
                 )
             )
+            if self.task_repo:
+                self.task_repo.save_task(completed, result)
+            if self.history_repo:
+                self.history_repo.record_execution(
+                    agent_id=registered.descriptor.agent_id,
+                    task_id=completed.task_id,
+                    status=completed.status.value,
+                    retry_count=completed.retry_count,
+                    start_time=start_time,
+                    end_time=end_time,
+                    result_summary=result.summary,
+                )
+
             self._publish(
                 "task.completed",
                 {"task_id": completed.task_id, "status": completed.status},
@@ -306,6 +482,19 @@ class Orchestrator:
                 )
                 self._tasks[retrying.task_id] = retrying
                 self._record_task_status(retrying)
+                if self.task_repo:
+                    self.task_repo.save_task(retrying)
+                if self.history_repo:
+                    self.history_repo.record_execution(
+                        agent_id=registered.descriptor.agent_id,
+                        task_id=retrying.task_id,
+                        status=TaskStatus.RETRYING.value,
+                        retry_count=next_retry,
+                        start_time=start_time,
+                        end_time=end_time,
+                        error=error_detail,
+                    )
+
                 self._publish(
                     "task.retrying",
                     {
@@ -319,6 +508,9 @@ class Orchestrator:
                 self._tasks[requeued.task_id] = requeued
                 self.queue.enqueue(requeued)
                 self._record_task_status(requeued)
+                if self.task_repo:
+                    self.task_repo.save_task(requeued)
+
                 logger.info("task retrying (%d/%d): %s", next_retry, retrying.max_retries, retrying.task_id)
                 return retrying
             else:
@@ -335,6 +527,19 @@ class Orchestrator:
                         {"status": failed.status, "summary": result.summary, "output": dict(result.output)},
                     )
                 )
+                if self.task_repo:
+                    self.task_repo.save_task(failed, result)
+                if self.history_repo:
+                    self.history_repo.record_execution(
+                        agent_id=registered.descriptor.agent_id,
+                        task_id=failed.task_id,
+                        status=TaskStatus.FAILED.value,
+                        retry_count=failed.retry_count,
+                        start_time=start_time,
+                        end_time=end_time,
+                        error=error_detail,
+                    )
+
                 self._publish(
                     "task.failed",
                     {"task_id": failed.task_id, "status": failed.status, "error": error_detail},
