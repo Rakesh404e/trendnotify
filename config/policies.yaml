@@ -1,0 +1,44 @@
+{
+  "policies": [
+    {
+      "capability": "github.read",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": false
+    },
+    {
+      "capability": "github.create_branch",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": false
+    },
+    {
+      "capability": "github.create_pr",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": false
+    },
+    {
+      "capability": "aws.read",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": false
+    },
+    {
+      "capability": "aws.deploy",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": true
+    },
+    {
+      "capability": "docker.manage",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": true
+    },
+    {
+      "capability": "payments.manage",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": true
+    },
+    {
+      "capability": "social.publish",
+      "allowed_roles": ["orchestrator"],
+      "approval_required": true
+    }
+  ]
+}
