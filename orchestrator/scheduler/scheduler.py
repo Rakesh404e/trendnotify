@@ -24,5 +24,14 @@ class InMemoryTaskQueue:
     def dequeue(self) -> Task | None:
         return self._tasks.popleft() if self._tasks else None
 
+    def peek(self) -> Task | None:
+        return self._tasks[0] if self._tasks else None
+
     def size(self) -> int:
         return len(self._tasks)
+
+    def is_empty(self) -> bool:
+        return len(self._tasks) == 0
+
+    def clear(self) -> None:
+        self._tasks.clear()

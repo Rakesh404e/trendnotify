@@ -20,7 +20,7 @@ from orchestrator.security.credentials import (
 from orchestrator.security.redaction import redact_value
 from orchestrator.tools.tool_registry import ToolDefinition, ToolRegistry
 
-from .agent import AgentDescriptor, AgentHandler
+from .agent import AgentDescriptor, AgentHandler, AgentStatus
 from .policy import ApprovalStore, InMemoryApprovalStore, PolicyEngine
 from .task import Task, TaskResult, TaskStatus
 
@@ -56,12 +56,17 @@ class Orchestrator:
         self.approvals = approvals or InMemoryApprovalStore()
         self.audit = audit or InMemoryAuditLogger()
         self.credentials = credentials or InMemoryCredentialBroker()
+        self._tasks: dict[str, Task] = {}
 
     def register_agent(
         self, descriptor: AgentDescriptor, handler: AgentHandler | None = None
     ) -> None:
         self.agents.register(descriptor, handler)
-        self._publish("agent.registered", {"agent_id": descriptor.agent_id})
+        self._publish("agent.registered", {"agent_id": descriptor.agent_id, "role": descriptor.role})
+
+    def set_agent_status(self, agent_id: str, status: AgentStatus) -> None:
+        self.agents.set_status(agent_id, status)
+        self._publish("agent.status_changed", {"agent_id": agent_id, "status": status.value})
 
     def register_tool(self, tool: ToolDefinition) -> None:
         self.tools.register(tool)
@@ -69,10 +74,23 @@ class Orchestrator:
 
     def submit(self, task: Task) -> Task:
         queued = task.transition(TaskStatus.QUEUED)
+        self._tasks[queued.task_id] = queued
         self.queue.enqueue(queued)
-        self._publish("task.queued", {"task_id": queued.task_id})
+        self._record_task_status(queued)
+        self._publish("task.queued", {"task_id": queued.task_id, "title": queued.title})
         logger.info("task queued: %s", queued.task_id)
         return queued
+
+    def get_task(self, task_id: str) -> Task | None:
+        return self._tasks.get(task_id)
+
+    def get_task_status(self, task_id: str) -> TaskStatus | None:
+        task = self.get_task(task_id)
+        return task.status if task else None
+
+    def get_task_result(self, task_id: str) -> Mapping[str, object] | None:
+        record = self.memory.get("task-results", task_id)
+        return record.value if record else None
 
     def request_approval(
         self,
@@ -221,27 +239,109 @@ class Orchestrator:
         running = task.transition(
             TaskStatus.RUNNING, assigned_agent_id=registered.descriptor.agent_id
         )
-        self._publish("task.started", {"task_id": running.task_id})
+        self._tasks[running.task_id] = running
+        self._record_task_status(running)
+        self._publish("task.started", {"task_id": running.task_id, "agent_id": registered.descriptor.agent_id})
         try:
             result = registered.handler.handle(running)  # type: ignore[union-attr]
         except Exception as error:
-            result = TaskResult.failed("agent execution failed", error=type(error).__name__)
-        completed = running.transition(
-            TaskStatus.SUCCEEDED if result.success else TaskStatus.FAILED
-        )
+            error_msg = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+            result = TaskResult.failed("agent execution failed", error=error_msg)
+
+        if result.success:
+            completed = running.transition(TaskStatus.SUCCEEDED)
+            self._tasks[completed.task_id] = completed
+            self._record_task_status(completed)
+            self.memory.put(
+                MemoryRecord(
+                    "task-results",
+                    completed.task_id,
+                    {"status": completed.status, "summary": result.summary, "output": dict(result.output)},
+                )
+            )
+            self._publish(
+                "task.completed",
+                {"task_id": completed.task_id, "status": completed.status},
+            )
+            logger.info("task completed: %s (%s)", completed.task_id, completed.status)
+            return completed
+        else:
+            error_detail = str(result.output.get("error", result.summary))
+            if running.can_retry():
+                next_retry = running.retry_count + 1
+                retrying = running.transition(
+                    TaskStatus.RETRYING,
+                    retry_count=next_retry,
+                    error=error_detail,
+                )
+                self._tasks[retrying.task_id] = retrying
+                self._record_task_status(retrying)
+                self._publish(
+                    "task.retrying",
+                    {
+                        "task_id": retrying.task_id,
+                        "retry_count": next_retry,
+                        "max_retries": retrying.max_retries,
+                        "error": error_detail,
+                    },
+                )
+                requeued = retrying.transition(TaskStatus.QUEUED)
+                self._tasks[requeued.task_id] = requeued
+                self.queue.enqueue(requeued)
+                self._record_task_status(requeued)
+                logger.info("task retrying (%d/%d): %s", next_retry, retrying.max_retries, retrying.task_id)
+                return retrying
+            else:
+                failed = running.transition(
+                    TaskStatus.FAILED,
+                    error=error_detail,
+                )
+                self._tasks[failed.task_id] = failed
+                self._record_task_status(failed)
+                self.memory.put(
+                    MemoryRecord(
+                        "task-results",
+                        failed.task_id,
+                        {"status": failed.status, "summary": result.summary, "output": dict(result.output)},
+                    )
+                )
+                self._publish(
+                    "task.failed",
+                    {"task_id": failed.task_id, "status": failed.status, "error": error_detail},
+                )
+                self._publish(
+                    "task.completed",
+                    {"task_id": failed.task_id, "status": failed.status},
+                )
+                logger.info("task failed: %s", failed.task_id)
+                return failed
+
+    def dispatch_all(self, max_steps: int = 100) -> list[Task]:
+        processed: list[Task] = []
+        steps = 0
+        while self.queue.size() > 0 and steps < max_steps:
+            task = self.dispatch_next()
+            if task is None:
+                break
+            processed.append(task)
+            steps += 1
+        return processed
+
+    def _record_task_status(self, task: Task) -> None:
         self.memory.put(
             MemoryRecord(
-                "task-results",
-                completed.task_id,
-                {"status": completed.status, "summary": result.summary},
+                "task-status",
+                task.task_id,
+                {
+                    "status": task.status,
+                    "title": task.title,
+                    "assigned_agent_id": task.assigned_agent_id,
+                    "retry_count": task.retry_count,
+                    "max_retries": task.max_retries,
+                    "error": task.error,
+                },
             )
         )
-        self._publish(
-            "task.completed",
-            {"task_id": completed.task_id, "status": completed.status},
-        )
-        logger.info("task completed: %s (%s)", completed.task_id, completed.status)
-        return completed
 
     def _authorize(
         self,

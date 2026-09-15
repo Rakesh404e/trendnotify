@@ -1,3 +1,10 @@
 {
-  "agents": []
+  "agents": [
+    {
+      "agent_id": "researcher-1",
+      "role": "research",
+      "capabilities": ["llm.route"],
+      "display_name": "TrendNotify Research Agent"
+    }
+  ]
 }

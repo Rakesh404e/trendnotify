@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from orchestrator.core.agent import AgentDescriptor, AgentHandler
+from orchestrator.core.agent import AgentDescriptor, AgentHandler, AgentStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +24,13 @@ class AgentRegistry:
             raise ValueError(f"agent already registered: {descriptor.agent_id}")
         self._agents[descriptor.agent_id] = RegisteredAgent(descriptor, handler)
 
+    def set_status(self, agent_id: str, status: AgentStatus) -> None:
+        if agent_id not in self._agents:
+            raise KeyError(f"agent not found: {agent_id}")
+        current = self._agents[agent_id]
+        updated_descriptor = replace(current.descriptor, status=status)
+        self._agents[agent_id] = RegisteredAgent(updated_descriptor, current.handler)
+
     def get(self, agent_id: str) -> RegisteredAgent:
         return self._agents[agent_id]
 
@@ -31,6 +38,7 @@ class AgentRegistry:
         for registered in self._agents.values():
             if (
                 registered.handler is not None
+                and registered.descriptor.status == AgentStatus.ACTIVE
                 and capabilities.issubset(registered.descriptor.capabilities)
             ):
                 return registered
