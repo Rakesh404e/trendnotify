@@ -92,6 +92,32 @@ class Orchestrator:
         record = self.memory.get("task-results", task_id)
         return record.value if record else None
 
+    def cancel_task(self, task_id: str, reason: str = "cancelled") -> Task:
+        task = self.get_task(task_id)
+        if task is None:
+            raise KeyError(f"task not found: {task_id}")
+        cancelled = task.transition(TaskStatus.CANCELLED, error=reason)
+        self._tasks[task_id] = cancelled
+        self._record_task_status(cancelled)
+        self.memory.put(
+            MemoryRecord(
+                "task-results",
+                cancelled.task_id,
+                {"status": cancelled.status, "summary": f"Task cancelled: {reason}", "output": {"reason": reason}},
+            )
+        )
+        self._publish("task.cancelled", {"task_id": task_id, "reason": reason})
+        return cancelled
+
+    def cancel_plan(self, plan_id: str, reason: str = "Plan cancelled") -> list[Task]:
+        cancelled: list[Task] = []
+        for task in self._tasks.values():
+            if task.plan_id == plan_id and task.status in (TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.RETRYING):
+                c = self.cancel_task(task.task_id, reason=reason)
+                cancelled.append(c)
+        self._publish("plan.cancelled", {"plan_id": plan_id, "reason": reason, "cancelled_count": len(cancelled)})
+        return cancelled
+
     def request_approval(
         self,
         agent_id: str,
@@ -231,17 +257,21 @@ class Orchestrator:
         task = self.queue.dequeue()
         if task is None:
             return None
-        registered = self.agents.select(task.requested_capabilities)
+
+        # Select agent matching capabilities and requested role (if any)
+        registered = self.agents.select(task.requested_capabilities, role=task.role)
         if registered is None:
             self.queue.enqueue(task)
             self._publish("task.waiting_for_agent", {"task_id": task.task_id})
             return task
+
         running = task.transition(
             TaskStatus.RUNNING, assigned_agent_id=registered.descriptor.agent_id
         )
         self._tasks[running.task_id] = running
         self._record_task_status(running)
         self._publish("task.started", {"task_id": running.task_id, "agent_id": registered.descriptor.agent_id})
+
         try:
             result = registered.handler.handle(running)  # type: ignore[union-attr]
         except Exception as error:
@@ -339,6 +369,8 @@ class Orchestrator:
                     "retry_count": task.retry_count,
                     "max_retries": task.max_retries,
                     "error": task.error,
+                    "role": task.role.value if task.role else None,
+                    "plan_id": task.plan_id,
                 },
             )
         )

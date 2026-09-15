@@ -6,10 +6,13 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, TYPE_CHECKING
 from uuid import uuid4
 
 from orchestrator.security.redaction import redact_text, redact_value
+
+if TYPE_CHECKING:
+    from orchestrator.core.agent import AgentRole
 
 
 class TaskStatus(StrEnum):
@@ -19,6 +22,7 @@ class TaskStatus(StrEnum):
     RETRYING = "retrying"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +45,10 @@ class Task:
     retry_count: int = 0
     retry_policy: RetryPolicy = field(default_factory=RetryPolicy)
     error: str | None = None
+    parent_task_id: str | None = None
+    plan_id: str | None = None
+    dependencies: frozenset[str] = field(default_factory=frozenset)
+    role: AgentRole | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -63,16 +71,25 @@ class Task:
         payload: Mapping[str, object] | None = None,
         max_retries: int = 0,
         retry_policy: RetryPolicy | None = None,
+        parent_task_id: str | None = None,
+        plan_id: str | None = None,
+        dependencies: frozenset[str] | None = None,
+        role: AgentRole | None = None,
+        task_id: str | None = None,
     ) -> "Task":
         if not title.strip():
             raise ValueError("task title must not be empty")
         effective_retry_policy = retry_policy or RetryPolicy(max_retries=max(0, max_retries))
         return cls(
-            task_id=str(uuid4()),
+            task_id=task_id or str(uuid4()),
             title=title,
             requested_capabilities=requested_capabilities or frozenset(),
             payload=payload or {},
             retry_policy=effective_retry_policy,
+            parent_task_id=parent_task_id,
+            plan_id=plan_id,
+            dependencies=dependencies or frozenset(),
+            role=role,
         )
 
     def transition(
@@ -111,4 +128,8 @@ class TaskResult:
 
     @classmethod
     def failed(cls, summary: str, **output: object) -> "TaskResult":
+        return cls(False, summary, output)
+
+    @classmethod
+    def cancelled(cls, summary: str = "Task was cancelled", **output: object) -> "TaskResult":
         return cls(False, summary, output)

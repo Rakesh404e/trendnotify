@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from orchestrator.core.agent import AgentDescriptor, AgentHandler, AgentStatus
+from orchestrator.core.agent import AgentDescriptor, AgentHandler, AgentRole, AgentStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,13 +34,19 @@ class AgentRegistry:
     def get(self, agent_id: str) -> RegisteredAgent:
         return self._agents[agent_id]
 
-    def select(self, capabilities: frozenset[str]) -> RegisteredAgent | None:
+    def select(
+        self,
+        capabilities: frozenset[str],
+        role: AgentRole | str | None = None,
+    ) -> RegisteredAgent | None:
         for registered in self._agents.values():
             if (
                 registered.handler is not None
                 and registered.descriptor.status == AgentStatus.ACTIVE
                 and capabilities.issubset(registered.descriptor.capabilities)
             ):
+                if role is not None and registered.descriptor.role != role:
+                    continue
                 return registered
         return None
 

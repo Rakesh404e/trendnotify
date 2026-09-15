@@ -1,10 +1,52 @@
 {
   "agents": [
     {
+      "agent_id": "orchestrator-planner",
+      "role": "orchestrator",
+      "capabilities": ["llm.route"],
+      "display_name": "TrendNotify Orchestrator Planner"
+    },
+    {
       "agent_id": "researcher-1",
       "role": "research",
       "capabilities": ["llm.route"],
       "display_name": "TrendNotify Research Agent"
+    },
+    {
+      "agent_id": "developer-agent",
+      "role": "developer",
+      "capabilities": ["github.read", "github.create_branch", "github.create_pr"],
+      "display_name": "Developer Specialist"
+    },
+    {
+      "agent_id": "qa-agent",
+      "role": "qa",
+      "capabilities": ["github.read"],
+      "display_name": "QA Specialist"
+    },
+    {
+      "agent_id": "security-agent",
+      "role": "security",
+      "capabilities": ["aws.read", "secrets.read"],
+      "display_name": "Security Specialist"
+    },
+    {
+      "agent_id": "devops-agent",
+      "role": "devops",
+      "capabilities": ["aws.read", "aws.deploy", "docker.manage"],
+      "display_name": "DevOps Specialist"
+    },
+    {
+      "agent_id": "payments-agent",
+      "role": "payments",
+      "capabilities": ["payments.manage"],
+      "display_name": "Payments Specialist"
+    },
+    {
+      "agent_id": "social-agent",
+      "role": "social",
+      "capabilities": ["social.draft", "social.publish"],
+      "display_name": "Social Specialist"
     }
   ]
 }
