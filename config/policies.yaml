@@ -11,6 +11,7 @@
     {"capability": "social.draft", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": false},
     {"capability": "social.publish", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": true},
     {"capability": "secrets.read", "allowed_roles": ["orchestrator", "security"], "denied_roles": ["developer", "social"], "approval_required": true},
-    {"capability": "secrets.rotate", "allowed_roles": ["orchestrator", "security"], "denied_roles": [], "approval_required": true}
+    {"capability": "secrets.rotate", "allowed_roles": ["orchestrator", "security"], "denied_roles": [], "approval_required": true},
+    {"capability": "llm.route", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false, "constraints": {"endpoint": ["omniroute-local"]}}
   ]
 }

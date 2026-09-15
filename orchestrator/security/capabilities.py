@@ -18,6 +18,7 @@ class Capability(StrEnum):
     SOCIAL_PUBLISH = "social.publish"
     SECRETS_READ = "secrets.read"
     SECRETS_ROTATE = "secrets.rotate"
+    LLM_ROUTE = "llm.route"
 
 
 def capability_name(capability: Capability | str) -> str:

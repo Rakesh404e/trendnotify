@@ -91,3 +91,33 @@ class InMemoryCredentialBroker:
             expires_at=request.expires_at,
             task_id=request.task_id,
         )
+
+
+class OmniRouteCredentialBroker:
+    """Issues scoped opaque references targeting the local OmniRoute gateway."""
+
+    def __init__(self, endpoint: str = "http://127.0.0.1:20128/v1") -> None:
+        self._endpoint = endpoint.rstrip("/")
+
+    @property
+    def endpoint(self) -> str:
+        return self._endpoint
+
+    def grant(self, request: CredentialRequest) -> CredentialGrant:
+        if request.expires_at is not None and request.expires_at <= datetime.now(UTC):
+            raise PermissionError("credential request has expired")
+        reference = SecretReference(
+            provider="omniroute",
+            reference_id=f"omniroute/local-v1/{request.request_id}",
+        )
+        return CredentialGrant(
+            grant_id=str(uuid4()),
+            request_id=request.request_id,
+            agent_id=request.agent_id,
+            capability=request.capability,
+            reference=reference,
+            purpose=request.purpose,
+            scope=request.scope,
+            expires_at=request.expires_at,
+            task_id=request.task_id,
+        )
