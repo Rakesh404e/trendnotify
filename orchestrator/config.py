@@ -37,7 +37,9 @@ def load_configuration(config_dir: Path) -> ApplicationConfig:
         CapabilityRule(
             capability=item["capability"],
             allowed_roles=frozenset(item["allowed_roles"]),
+            denied_roles=frozenset(item.get("denied_roles", [])),
             approval_required=bool(item.get("approval_required", False)),
+            constraints={key: frozenset(values) for key, values in item.get("constraints", {}).items()},
         )
         for item in policies.get("policies", [])
     )

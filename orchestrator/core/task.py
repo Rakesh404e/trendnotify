@@ -1,4 +1,4 @@
-"""Task lifecycle models."""
+"""Task lifecycle models with secret-safe payload and output handling."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Mapping
 from uuid import uuid4
+
+from orchestrator.security.redaction import redact_text, redact_value
 
 
 class TaskStatus(StrEnum):
@@ -28,6 +30,9 @@ class Task:
     status: TaskStatus = TaskStatus.PENDING
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "payload", MappingProxyType(dict(redact_value(self.payload))))
+
     @classmethod
     def create(
         cls, title: str, *, requested_capabilities: frozenset[str] | None = None,
@@ -38,7 +43,7 @@ class Task:
         return cls(
             task_id=str(uuid4()), title=title,
             requested_capabilities=requested_capabilities or frozenset(),
-            payload=MappingProxyType(dict(payload or {})),
+            payload=payload or {},
         )
 
     def transition(
@@ -57,10 +62,14 @@ class TaskResult:
     summary: str
     output: Mapping[str, object] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "summary", redact_text(self.summary))
+        object.__setattr__(self, "output", MappingProxyType(dict(redact_value(self.output))))
+
     @classmethod
     def succeeded(cls, summary: str, **output: object) -> "TaskResult":
-        return cls(True, summary, MappingProxyType(output))
+        return cls(True, summary, output)
 
     @classmethod
     def failed(cls, summary: str, **output: object) -> "TaskResult":
-        return cls(False, summary, MappingProxyType(output))
+        return cls(False, summary, output)

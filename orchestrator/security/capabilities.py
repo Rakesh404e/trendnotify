@@ -1,0 +1,28 @@
+"""Central capability names used by policy and tool integrations."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class Capability(StrEnum):
+    GITHUB_READ = "github.read"
+    GITHUB_CREATE_BRANCH = "github.create_branch"
+    GITHUB_CREATE_PR = "github.create_pr"
+    GITHUB_MERGE_PR = "github.merge_pr"
+    AWS_READ = "aws.read"
+    AWS_DEPLOY = "aws.deploy"
+    DOCKER_MANAGE = "docker.manage"
+    PAYMENTS_MANAGE = "payments.manage"
+    SOCIAL_DRAFT = "social.draft"
+    SOCIAL_PUBLISH = "social.publish"
+    SECRETS_READ = "secrets.read"
+    SECRETS_ROTATE = "secrets.rotate"
+
+
+def capability_name(capability: Capability | str) -> str:
+    """Normalize a capability while allowing future explicitly configured names."""
+    value = str(capability).strip()
+    if not value or "." not in value:
+        raise ValueError("capability must be a non-empty dotted name")
+    return value

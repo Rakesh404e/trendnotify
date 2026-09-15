@@ -1,44 +1,16 @@
 {
   "policies": [
-    {
-      "capability": "github.read",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": false
-    },
-    {
-      "capability": "github.create_branch",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": false
-    },
-    {
-      "capability": "github.create_pr",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": false
-    },
-    {
-      "capability": "aws.read",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": false
-    },
-    {
-      "capability": "aws.deploy",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": true
-    },
-    {
-      "capability": "docker.manage",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": true
-    },
-    {
-      "capability": "payments.manage",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": true
-    },
-    {
-      "capability": "social.publish",
-      "allowed_roles": ["orchestrator"],
-      "approval_required": true
-    }
+    {"capability": "github.read", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false},
+    {"capability": "github.create_branch", "allowed_roles": ["orchestrator", "developer"], "denied_roles": [], "approval_required": false},
+    {"capability": "github.create_pr", "allowed_roles": ["orchestrator", "developer"], "denied_roles": [], "approval_required": false},
+    {"capability": "github.merge_pr", "allowed_roles": ["orchestrator"], "denied_roles": ["developer"], "approval_required": true},
+    {"capability": "aws.read", "allowed_roles": ["orchestrator", "devops", "security"], "denied_roles": [], "approval_required": false},
+    {"capability": "aws.deploy", "allowed_roles": ["orchestrator", "devops"], "denied_roles": [], "approval_required": true, "constraints": {"environment": ["staging"]}},
+    {"capability": "docker.manage", "allowed_roles": ["orchestrator", "devops"], "denied_roles": [], "approval_required": true},
+    {"capability": "payments.manage", "allowed_roles": ["orchestrator", "payments"], "denied_roles": [], "approval_required": true},
+    {"capability": "social.draft", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": false},
+    {"capability": "social.publish", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": true},
+    {"capability": "secrets.read", "allowed_roles": ["orchestrator", "security"], "denied_roles": ["developer", "social"], "approval_required": true},
+    {"capability": "secrets.rotate", "allowed_roles": ["orchestrator", "security"], "denied_roles": [], "approval_required": true}
   ]
 }
