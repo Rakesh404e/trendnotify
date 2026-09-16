@@ -20,6 +20,8 @@ class Capability(StrEnum):
     SECRETS_READ = "secrets.read"
     SECRETS_ROTATE = "secrets.rotate"
     LLM_ROUTE = "llm.route"
+    DEPLOYMENT_EXECUTE = "deployment.execute"
+    DEPLOYMENT_ROLLBACK = "deployment.rollback"
 
 
 def capability_name(capability: Capability | str) -> str:

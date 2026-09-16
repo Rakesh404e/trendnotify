@@ -1,13 +1,16 @@
-"""Pluggable persistence interfaces for tasks, plans, execution history, and memory."""
+"""Pluggable persistence interfaces for tasks, plans, execution history, memory, and deployments."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Mapping, Protocol
+from typing import TYPE_CHECKING, Mapping, Protocol
 
 from orchestrator.core.task import Task, TaskResult, TaskStatus
-from orchestrator.planning.models import Plan, PlanStatus
 from orchestrator.memory.scoped import MemoryCategory, MemoryItem, MemoryScope
+from orchestrator.planning.models import Plan, PlanStatus
+
+if TYPE_CHECKING:
+    from orchestrator.delivery.models import DeploymentRecord
 
 
 class TaskRepository(Protocol):
@@ -60,3 +63,15 @@ class ScopedMemoryRepository(Protocol):
         scope_id: str | None = None,
     ) -> tuple[MemoryItem, ...]: ...
     def delete_memory(self, memory_id: str) -> bool: ...
+
+
+class DeploymentRepository(Protocol):
+    def save_deployment(self, record: DeploymentRecord) -> None: ...
+    def get_deployment(self, deployment_id: str) -> DeploymentRecord | None: ...
+    def list_deployments(
+        self,
+        *,
+        environment: str | None = None,
+        status: str | None = None,
+    ) -> tuple[DeploymentRecord, ...]: ...
+    def get_latest_deployment(self, environment: str) -> DeploymentRecord | None: ...

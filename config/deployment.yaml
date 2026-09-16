@@ -1,0 +1,26 @@
+environments:
+  development:
+    allowed_branches:
+      - "feat/*"
+      - "fix/*"
+      - "chore/*"
+      - "main"
+    approval_required: false
+    health_check_timeout_seconds: 5.0
+    health_check_retries: 2
+    auto_rollback: true
+  staging:
+    allowed_branches:
+      - "main"
+      - "release/*"
+    approval_required: false
+    health_check_timeout_seconds: 10.0
+    health_check_retries: 3
+    auto_rollback: true
+  production:
+    allowed_branches:
+      - "main"
+    approval_required: true
+    health_check_timeout_seconds: 15.0
+    health_check_retries: 3
+    auto_rollback: true

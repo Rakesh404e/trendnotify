@@ -1,4 +1,4 @@
-"""SQLite persistence layer for tasks, plans, execution history, memory, and audit logging."""
+"""SQLite persistence layer for tasks, plans, execution history, memory, audit logging, and deployments."""
 
 from __future__ import annotations
 
@@ -110,6 +110,19 @@ CREATE TABLE IF NOT EXISTS audit_log (
     metadata TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS deployments (
+    deployment_id TEXT PRIMARY KEY,
+    commit_sha TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    status TEXT NOT NULL,
+    previous_commit_sha TEXT,
+    health_check_result TEXT,
+    error TEXT,
+    metadata TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_locked ON tasks(locked_by, locked_at);
@@ -118,6 +131,8 @@ CREATE INDEX IF NOT EXISTS idx_exec_history_task ON execution_history(task_id);
 CREATE INDEX IF NOT EXISTS idx_exec_history_agent ON execution_history(agent_id);
 CREATE INDEX IF NOT EXISTS idx_scoped_memory_lookup ON scoped_memory(scope, scope_id, category, key);
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id);
+CREATE INDEX IF NOT EXISTS idx_deployments_env_status ON deployments(environment, status);
+CREATE INDEX IF NOT EXISTS idx_deployments_commit ON deployments(commit_sha);
 """
 
 
@@ -652,3 +667,92 @@ class SQLiteAuditLogger:
         return tuple(events)
 
     get_events = list_events
+
+
+class SQLiteDeploymentRepository:
+    """Persistent storage for deployment lifecycle records."""
+
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def save_deployment(self, record: Any) -> None:
+        health_json = json.dumps(record.health_check_result.to_dict()) if record.health_check_result else None
+        meta_json = json.dumps(dict(redact_value(record.metadata or {})))
+        with self.db._conn:
+            self.db._conn.execute(
+                """
+                INSERT INTO deployments (
+                    deployment_id, commit_sha, environment, status,
+                    previous_commit_sha, health_check_result, error,
+                    metadata, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(deployment_id) DO UPDATE SET
+                    status = excluded.status,
+                    health_check_result = excluded.health_check_result,
+                    error = excluded.error,
+                    metadata = excluded.metadata,
+                    updated_at = excluded.updated_at;
+                """,
+                (
+                    record.deployment_id,
+                    record.commit_sha,
+                    record.environment.value,
+                    record.status.value,
+                    record.previous_commit_sha,
+                    health_json,
+                    record.error,
+                    meta_json,
+                    _iso(record.created_at),
+                    _iso(record.updated_at),
+                ),
+            )
+
+    def get_deployment(self, deployment_id: str) -> Any | None:
+        cur = self.db._conn.execute("SELECT * FROM deployments WHERE deployment_id = ?", (deployment_id,))
+        row = cur.fetchone()
+        return self._row_to_record(row) if row else None
+
+    def list_deployments(
+        self,
+        *,
+        environment: str | None = None,
+        status: str | None = None,
+    ) -> tuple[Any, ...]:
+        query = "SELECT * FROM deployments WHERE 1=1"
+        params: list[Any] = []
+        if environment:
+            query += " AND environment = ?"
+            params.append(environment)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY created_at DESC"
+        cur = self.db._conn.execute(query, params)
+        return tuple(self._row_to_record(r) for r in cur.fetchall())
+
+    def get_latest_deployment(self, environment: str) -> Any | None:
+        cur = self.db._conn.execute(
+            "SELECT * FROM deployments WHERE environment = ? ORDER BY created_at DESC LIMIT 1",
+            (environment,),
+        )
+        row = cur.fetchone()
+        return self._row_to_record(row) if row else None
+
+    def _row_to_record(self, row: sqlite3.Row) -> Any:
+        from orchestrator.delivery.models import DeploymentRecord, DeploymentStatus, Environment, HealthCheckResult
+
+        health_data = json.loads(row["health_check_result"]) if row["health_check_result"] else None
+        health = HealthCheckResult(**health_data) if health_data else None
+        meta = json.loads(row["metadata"]) if row["metadata"] else {}
+        return DeploymentRecord(
+            deployment_id=row["deployment_id"],
+            commit_sha=row["commit_sha"],
+            environment=Environment(row["environment"]),
+            status=DeploymentStatus(row["status"]),
+            previous_commit_sha=row["previous_commit_sha"],
+            health_check_result=health,
+            error=row["error"],
+            metadata=meta,
+            created_at=_parse_dt(row["created_at"]),
+            updated_at=_parse_dt(row["updated_at"]),
+        )

@@ -1,0 +1,40 @@
+name: CI Quality and Test Suite
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate-and-test:
+    name: Validate, Scan, and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Python Syntax
+        run: |
+          python3 -m py_compile $(find orchestrator tests -name "*.py")
+          echo "All Python source files passed syntax compilation."
+
+      - name: Validate Module Imports
+        run: |
+          python3 -c "import orchestrator; print('Orchestrator package import successful.')"
+
+      - name: Security and Secret Pattern Scan
+        run: |
+          echo "Scanning codebase for unredacted secret patterns..."
+          ! grep -rE "sk-or-v1-[0-9a-fA-F]{32,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z]+ PRIVATE KEY-----" orchestrator/ config/ || (echo "Potential unredacted secret detected!" && exit 1)
+          echo "Secret scan passed."
+
+      - name: Run Complete Test Suite
+        run: |
+          python3 -m unittest discover -s tests -v

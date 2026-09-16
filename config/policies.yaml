@@ -13,6 +13,8 @@
     {"capability": "social.publish", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": true},
     {"capability": "secrets.read", "allowed_roles": ["orchestrator", "security"], "denied_roles": ["developer", "social"], "approval_required": true},
     {"capability": "secrets.rotate", "allowed_roles": ["orchestrator", "security"], "denied_roles": [], "approval_required": true},
-    {"capability": "llm.route", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false, "constraints": {"endpoint": ["omniroute-local"]}}
+    {"capability": "llm.route", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false, "constraints": {"endpoint": ["omniroute-local"]}},
+    {"capability": "deployment.execute", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": true, "constraints": {"environment": ["development", "staging", "production"]}},
+    {"capability": "deployment.rollback", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "social", "research"], "approval_required": false}
   ]
 }

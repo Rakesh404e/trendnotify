@@ -1,14 +1,15 @@
-"""Specialist agents and registry exports."""
+"""Specialist agents, registry exports, and delivery tooling."""
 
-from orchestrator.agents.registry import AgentRegistry
-from orchestrator.agents.research import ResearchAgent, create_research_agent
-from orchestrator.agents.developer import DeveloperAgent, create_developer_agent
-from orchestrator.agents.qa import QAAgent, create_qa_agent
-from orchestrator.agents.security import SecurityAgent, create_security_agent
-from orchestrator.agents.specialists import register_foundation_specialists, register_engineering_agents
+from .developer import DeveloperAgent, create_developer_agent
+from .qa import QAAgent, create_qa_agent
+from .registry import AgentDescriptor, AgentRegistry
+from .research import ResearchAgent, create_research_agent
+from .security import SecurityAgent, create_security_agent
+from .specialists import register_engineering_agents, register_foundation_specialists
 
 __all__ = [
     "AgentRegistry",
+    "AgentDescriptor",
     "ResearchAgent",
     "create_research_agent",
     "DeveloperAgent",
