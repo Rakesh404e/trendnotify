@@ -155,6 +155,19 @@ def main() -> None:
     p_op_stat = subparsers.add_parser("operator-status", help="Get operator telemetry and recent cycles")
     p_op_stat.add_argument("--product", default=None, help="Filter by product ID")
 
+    
+    # Observability Commands
+    subparsers.add_parser("agent-status", help="Display active agents, busy/idle status, current tasks, and recent actions")
+    subparsers.add_parser("active-tasks", help="Display in-flight tasks, queue depth, and pending dependency blockers")
+    p_td = subparsers.add_parser("task-details", help="Display comprehensive task details, provenance, and history")
+    p_td.add_argument("task_id", help="Task ID to inspect")
+    p_ev = subparsers.add_parser("recent-events", help="Display chronological audit events and tool usage")
+    p_ev.add_argument("--limit", type=int, default=25, help="Max events to display")
+    p_oh = subparsers.add_parser("operator-history", help="Display autonomous operator cycles and summaries")
+    p_oh.add_argument("--product", default=None, help="Filter by product ID")
+    p_oh.add_argument("--limit", type=int, default=10, help="Max cycles to display")
+    subparsers.add_parser("deployment-status", help="Display latest controlled deployment and health check status")
+
     # Queries
     subparsers.add_parser("list-tasks", help="List tasks")
     subparsers.add_parser("list-trends", help="List signals")
@@ -205,6 +218,18 @@ def main() -> None:
             result = cp.trigger_operator_cycle(args.product_id, args.workspace, args.actor, role)
         elif args.command == "operator-status":
             result = cp.get_operator_status(args.actor, role, product_id=args.product)
+        elif args.command == "agent-status":
+            result = cp.get_agent_status(args.actor, role)
+        elif args.command == "active-tasks":
+            result = cp.get_active_tasks(args.actor, role)
+        elif args.command == "task-details":
+            result = cp.get_task_details(args.task_id, args.actor, role)
+        elif args.command == "recent-events":
+            result = cp.get_recent_events(limit=args.limit, actor_id=args.actor, actor_role=role)
+        elif args.command == "operator-history":
+            result = cp.get_operator_history(product_id=args.product, limit=args.limit, actor_id=args.actor, actor_role=role)
+        elif args.command == "deployment-status":
+            result = cp.get_deployment_status(args.actor, role)
         elif args.command == "list-tasks":
             result = cp.list_tasks(args.actor, role)
         elif args.command == "list-trends":

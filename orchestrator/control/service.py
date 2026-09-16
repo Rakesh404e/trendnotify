@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from orchestrator.core.agent import AgentDescriptor, AgentRole
 from orchestrator.core.policy import PolicyEngine
-from orchestrator.core.task import Task
+from orchestrator.core.task import Task, TaskStatus
 from orchestrator.persistence.interfaces import (
     ConfigVersionRepository,
     ControlStateRepository,
@@ -203,20 +203,39 @@ class ControlPlane:
             }
         return {"status": "succeeded", "sources": sources}
 
-    def list_tasks(self, status: str | None = None, limit: int = 20, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
-        self._authorize(actor_id, actor_role, Capability.TASK_READ)
+    def list_tasks(
+        self,
+        status: str | None = None,
+        limit: int = 20,
+        actor_id: str = "cli-admin",
+        actor_role: str | AgentRole = AgentRole.ADMIN,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        # Handle if called positionally as list_tasks(actor_id, actor_role)
+        if isinstance(limit, (AgentRole, str)):
+            actual_actor = status if isinstance(status, str) else actor_id
+            actual_role = limit
+            actual_status = kwargs.get("status")
+            actual_limit = int(kwargs.get("limit", 20))
+        else:
+            actual_actor = actor_id
+            actual_role = actor_role
+            actual_status = status
+            actual_limit = int(limit)
+
+        self._authorize(actual_actor, actual_role, Capability.TASK_READ)
         tasks: list[dict[str, Any]] = []
         if hasattr(self.task_repo, "db"):
-            query = "SELECT task_id, title, role, status, priority, created_at FROM tasks"
+            query = "SELECT task_id, title, role, status, created_at FROM tasks"
             params: list[Any] = []
-            if status:
+            if actual_status:
                 query += " WHERE status = ?"
-                params.append(status)
+                params.append(actual_status)
             query += " ORDER BY created_at DESC LIMIT ?"
-            params.append(limit)
+            params.append(actual_limit)
             rows = self.task_repo.db._conn.execute(query, tuple(params)).fetchall()
             for r in rows:
-                tasks.append({"task_id": r[0], "title": r[1], "role": r[2], "status": r[3], "priority": r[4], "created_at": r[5]})
+                tasks.append({"task_id": r[0], "title": r[1], "role": r[2], "status": r[3], "created_at": r[4]})
         return {"status": "succeeded", "tasks": tasks}
 
     def list_trends(self, limit: int = 20, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
@@ -355,3 +374,46 @@ class ControlPlane:
             "total_opportunities": len(opps),
             "recent_cycles": [c.to_dict() for c in cycles],
         }
+
+    # Observability Layer
+    def get_agent_status(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.RUNTIME_READ)
+        if not getattr(self, "observability_service", None):
+            from orchestrator.telemetry.observability import OperatorObservabilityService
+            self.observability_service = OperatorObservabilityService(self.task_repo.db)
+        return self.observability_service.get_agent_status()
+
+    def get_active_tasks(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.TASK_READ)
+        if not getattr(self, "observability_service", None):
+            from orchestrator.telemetry.observability import OperatorObservabilityService
+            self.observability_service = OperatorObservabilityService(self.task_repo.db)
+        return self.observability_service.get_active_tasks()
+
+    def get_task_details(self, task_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any] | None:
+        self._authorize(actor_id, actor_role, Capability.TASK_READ)
+        if not getattr(self, "observability_service", None):
+            from orchestrator.telemetry.observability import OperatorObservabilityService
+            self.observability_service = OperatorObservabilityService(self.task_repo.db)
+        return self.observability_service.get_task_details(task_id)
+
+    def get_recent_events(self, limit: int = 25, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> list[dict[str, Any]]:
+        self._authorize(actor_id, actor_role, Capability.RUNTIME_READ)
+        if not getattr(self, "observability_service", None):
+            from orchestrator.telemetry.observability import OperatorObservabilityService
+            self.observability_service = OperatorObservabilityService(self.task_repo.db)
+        return self.observability_service.get_recent_events(limit)
+
+    def get_operator_history(self, product_id: str | None = None, limit: int = 10, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_READ)
+        if not getattr(self, "observability_service", None):
+            from orchestrator.telemetry.observability import OperatorObservabilityService
+            self.observability_service = OperatorObservabilityService(self.task_repo.db)
+        return self.observability_service.get_operator_summary(product_id=product_id)
+
+    def get_deployment_status(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.RUNTIME_READ)
+        if not getattr(self, "observability_service", None):
+            from orchestrator.telemetry.observability import OperatorObservabilityService
+            self.observability_service = OperatorObservabilityService(self.task_repo.db)
+        return self.observability_service.get_deployment_status()
