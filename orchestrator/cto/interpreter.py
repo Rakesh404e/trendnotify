@@ -72,8 +72,31 @@ class CTOInterpreter:
 
     def _derive_product_identity(self, user_request: str) -> tuple[str, str]:
         """Derives a clean kebab-case product ID and display name from user input."""
+        # 1. Check for explicit "called <Name>", "named <Name>", "titled <Name>"
+        explicit_match = re.search(
+            r'\b(?:called|named|titled)\s+["\']?([a-zA-Z0-9][a-zA-Z0-9_\- ]{0,40}[a-zA-Z0-9])["\']?',
+            user_request,
+            re.IGNORECASE,
+        )
+        if explicit_match:
+            raw_name = explicit_match.group(1).strip()
+            # Stop if punctuation or clause boundary
+            raw_name = re.split(r'[.,;!]', raw_name)[0].strip()
+            # Stop if common continuation words
+            raw_name = re.split(r'\b(?:that|which|to|and|with|for|do|do not)\b', raw_name, flags=re.IGNORECASE)[0].strip()
+            if raw_name:
+                kebab = re.sub(r'[^a-zA-Z0-9]+', '-', raw_name.lower()).strip('-')[:30]
+                if kebab:
+                    display_name = " ".join(w.capitalize() for w in raw_name.split())
+                    return kebab, display_name
+
         words = re.findall(r"[a-zA-Z0-9]+", user_request.lower())
-        stop_words = {"build", "a", "an", "the", "product", "saas", "app", "system", "platform", "for", "that", "helps", "with", "and", "to", "in"}
+        stop_words = {
+            "build", "a", "an", "the", "product", "saas", "app", "system",
+            "platform", "for", "that", "helps", "with", "and", "to", "in",
+            "create", "make", "develop", "test", "objective", "called", "named",
+            "titled", "small", "demonstration", "web", "new", "run", "do"
+        }
         meaningful = [w for w in words if w not in stop_words]
         if not meaningful:
             meaningful = words[:3] if words else ["product", "app"]
@@ -162,6 +185,7 @@ class CTOInterpreter:
         # 4. If reasoner is configured, enrich the plan
         constraints = ["least_privilege_enforced", "untrusted_input_sanitized", "evidence_based_review_required"]
         resource_budgets: dict[str, Any] = {"max_cycles": 5, "max_tasks_per_cycle": 3, "max_concurrent_tasks": 3}
+        decomp = None
 
         if self.reasoner and hasattr(self.reasoner, "reason_on_objective"):
             try:
@@ -194,6 +218,7 @@ class CTOInterpreter:
             resource_budgets=resource_budgets,
             deployment_policy=deployment_policy,
             operating_mode=effective_mode,
+            decomposition_plan=decomp,
         )
 
     def parse_request(
