@@ -21,6 +21,7 @@ from orchestrator.persistence.sqlite import (
     SQLiteTopicFilterRepository,
     SQLiteTrendSignalRepository,
 )
+from orchestrator.products.sqlite import SQLiteProductRepository, SQLiteWorkspaceRepository
 from orchestrator.trends.filter import TopicFilterCriteria
 
 
@@ -37,6 +38,8 @@ def create_cli_control_plane(db_path: str = "/home/ssm-user/trendnotify/data/tre
     signal_repo = SQLiteTrendSignalRepository(db)
     task_repo = SQLiteTaskRepository(db)
     notif_repo = SQLiteNotificationRepository(db)
+    product_repo = SQLiteProductRepository(db)
+    workspace_repo = SQLiteWorkspaceRepository(db)
 
     return ControlPlane(
         policy_engine=policy,
@@ -48,6 +51,8 @@ def create_cli_control_plane(db_path: str = "/home/ssm-user/trendnotify/data/tre
         signal_repo=signal_repo,
         task_repo=task_repo,
         notification_repo=notif_repo,
+        product_repo=product_repo,
+        workspace_repo=workspace_repo,
     )
 
 
@@ -69,6 +74,28 @@ def main() -> None:
 
     p_resume = subparsers.add_parser("resume-runtime", help="Resume runtime execution")
     p_resume.add_argument("--reason", default=None, help="Reason for resuming")
+
+    # Platform Product controls
+    subparsers.add_parser("list-products", help="List registered platform products")
+    p_get_prod = subparsers.add_parser("get-product", help="Inspect a specific product")
+    p_get_prod.add_argument("product_id")
+
+    p_pause_prod = subparsers.add_parser("pause-product", help="Pause a specific product")
+    p_pause_prod.add_argument("product_id")
+    p_pause_prod.add_argument("--reason", default=None)
+
+    p_resume_prod = subparsers.add_parser("resume-product", help="Resume a specific product")
+    p_resume_prod.add_argument("product_id")
+    p_resume_prod.add_argument("--reason", default=None)
+
+    # Workspace controls
+    p_list_ws = subparsers.add_parser("list-workspaces", help="List workspaces")
+    p_list_ws.add_argument("--product", default=None, help="Filter by product_id")
+
+    p_create_ws = subparsers.add_parser("create-workspace", help="Create a workspace")
+    p_create_ws.add_argument("workspace_id")
+    p_create_ws.add_argument("--name", required=True)
+    p_create_ws.add_argument("--product", required=True)
 
     p_src_pause = subparsers.add_parser("pause-source", help="Pause an ingestion source")
     p_src_pause.add_argument("source", help="Source name (e.g. reddit, hackernews, rss)")
@@ -123,6 +150,18 @@ def main() -> None:
             result = cp.pause_runtime(actor_id=args.user, actor_role=args.role, reason=args.reason)
         elif args.command == "resume-runtime":
             result = cp.resume_runtime(actor_id=args.user, actor_role=args.role, reason=args.reason)
+        elif args.command == "list-products":
+            result = {"status": "succeeded", "products": cp.list_products(actor_id=args.user, actor_role=args.role)}
+        elif args.command == "get-product":
+            result = {"status": "succeeded", "product": cp.get_product(args.product_id, actor_id=args.user, actor_role=args.role)}
+        elif args.command == "pause-product":
+            result = cp.pause_product(args.product_id, actor_id=args.user, actor_role=args.role, reason=args.reason)
+        elif args.command == "resume-product":
+            result = cp.resume_product(args.product_id, actor_id=args.user, actor_role=args.role, reason=args.reason)
+        elif args.command == "list-workspaces":
+            result = {"status": "succeeded", "workspaces": cp.list_workspaces(product_id=args.product, actor_id=args.user, actor_role=args.role)}
+        elif args.command == "create-workspace":
+            result = cp.create_workspace(args.workspace_id, args.name, args.product, actor_id=args.user, actor_role=args.role)
         elif args.command == "pause-source":
             result = cp.pause_source(args.source, actor_id=args.user, actor_role=args.role, reason=args.reason)
         elif args.command == "resume-source":

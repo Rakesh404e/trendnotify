@@ -53,6 +53,8 @@ class Task:
     locked_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    product_id: str | None = None
+    workspace_id: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "payload", MappingProxyType(dict(redact_value(self.payload))))
@@ -80,15 +82,25 @@ class Task:
         task_id: str | None = None,
         locked_by: str | None = None,
         locked_at: datetime | None = None,
+        product_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> "Task":
         if not title.strip():
             raise ValueError("task title must not be empty")
         effective_retry_policy = retry_policy or RetryPolicy(max_retries=max(0, max_retries))
+        p_id = product_id or (payload.get("product_id") if payload else None)
+        w_id = workspace_id or (payload.get("workspace_id") if payload else None)
+        payload_dict = dict(payload or {})
+        if p_id:
+            payload_dict["product_id"] = p_id
+        if w_id:
+            payload_dict["workspace_id"] = w_id
+
         return cls(
             task_id=task_id or str(uuid4()),
             title=title,
             requested_capabilities=requested_capabilities or frozenset(),
-            payload=payload or {},
+            payload=payload_dict,
             retry_policy=effective_retry_policy,
             parent_task_id=parent_task_id,
             plan_id=plan_id,
@@ -96,6 +108,8 @@ class Task:
             role=role,
             locked_by=locked_by,
             locked_at=locked_at,
+            product_id=p_id,
+            workspace_id=w_id,
         )
 
     def transition(

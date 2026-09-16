@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     result_output TEXT,
     locked_by TEXT,
     locked_at TEXT,
+    product_id TEXT,
+    workspace_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -283,6 +285,10 @@ class SQLiteDatabase:
                 self._conn.execute("ALTER TABLE tasks ADD COLUMN locked_by TEXT;")
             if "locked_at" not in cols:
                 self._conn.execute("ALTER TABLE tasks ADD COLUMN locked_at TEXT;")
+            if "product_id" not in cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN product_id TEXT;")
+            if "workspace_id" not in cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN workspace_id TEXT;")
 
             cur = self._conn.execute("SELECT version FROM schema_version WHERE version = ?", (SCHEMA_VERSION,))
             if not cur.fetchone():
@@ -322,8 +328,8 @@ class SQLiteTaskRepository:
                 INSERT INTO tasks (
                     task_id, parent_task_id, plan_id, title, role, requested_capabilities,
                     payload, assigned_agent_id, status, retry_count, max_retries,
-                    dependencies, error, result_summary, result_output, locked_by, locked_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    dependencies, error, result_summary, result_output, locked_by, locked_at, product_id, workspace_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id) DO UPDATE SET
                     status = excluded.status,
                     assigned_agent_id = excluded.assigned_agent_id,
@@ -333,6 +339,8 @@ class SQLiteTaskRepository:
                     result_output = excluded.result_output,
                     locked_by = excluded.locked_by,
                     locked_at = excluded.locked_at,
+                    product_id = excluded.product_id,
+                    workspace_id = excluded.workspace_id,
                     updated_at = excluded.updated_at;
                 """,
                 (
@@ -353,6 +361,8 @@ class SQLiteTaskRepository:
                     res_output,
                     task.locked_by,
                     _iso(task.locked_at) if task.locked_at else None,
+                    task.product_id,
+                    task.workspace_id,
                     _iso(task.created_at),
                     _iso(task.updated_at),
                 ),
@@ -449,6 +459,8 @@ class SQLiteTaskRepository:
             role=role,
             locked_by=locked_by,
             locked_at=locked_at,
+            product_id=row["product_id"] if "product_id" in row.keys() else None,
+            workspace_id=row["workspace_id"] if "workspace_id" in row.keys() else None,
             created_at=_parse_dt(row["created_at"]),
             updated_at=_parse_dt(row["updated_at"]),
         )
