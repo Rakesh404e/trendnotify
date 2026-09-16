@@ -1,4 +1,4 @@
-"""SQLite persistence layer for tasks, plans, execution history, memory, audit logging, and deployments."""
+"""SQLite persistence layer for tasks, plans, execution history, memory, audit logging, deployments, ingestion, and notifications."""
 
 from __future__ import annotations
 
@@ -14,10 +14,14 @@ from orchestrator.core.agent import AgentRole
 from orchestrator.core.task import RetryPolicy, Task, TaskResult, TaskStatus
 from orchestrator.memory.scoped import MemoryCategory, MemoryItem, MemoryScope
 from orchestrator.persistence.interfaces import (
+    DeploymentRepository,
     ExecutionHistoryRepository,
+    IngestionRepository,
+    NotificationRepository,
     PlanRepository,
     ScopedMemoryRepository,
     TaskRepository,
+    TrendSignalRepository,
 )
 from orchestrator.planning.models import Objective, Plan, PlanStatus
 from orchestrator.security.audit import AuditEvent
@@ -123,6 +127,50 @@ CREATE TABLE IF NOT EXISTS deployments (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ingested_items (
+    item_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    author TEXT,
+    timestamp TEXT,
+    content TEXT,
+    metadata TEXT,
+    ingested_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ingestion_runs (
+    run_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    items_fetched INTEGER NOT NULL,
+    items_new INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trend_signals (
+    signal_id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    score REAL NOT NULL,
+    sources TEXT NOT NULL,
+    item_ids TEXT NOT NULL,
+    detected_at TEXT NOT NULL,
+    metadata TEXT
+);
+
+CREATE TABLE IF NOT EXISTS notification_history (
+    notification_id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    metadata TEXT,
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_locked ON tasks(locked_by, locked_at);
@@ -133,6 +181,11 @@ CREATE INDEX IF NOT EXISTS idx_scoped_memory_lookup ON scoped_memory(scope, scop
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id);
 CREATE INDEX IF NOT EXISTS idx_deployments_env_status ON deployments(environment, status);
 CREATE INDEX IF NOT EXISTS idx_deployments_commit ON deployments(commit_sha);
+CREATE INDEX IF NOT EXISTS idx_ingested_items_source ON ingested_items(source);
+CREATE INDEX IF NOT EXISTS idx_ingested_items_url ON ingested_items(url);
+CREATE INDEX IF NOT EXISTS idx_trend_signals_topic ON trend_signals(topic);
+CREATE INDEX IF NOT EXISTS idx_notifications_status ON notification_history(status);
+CREATE INDEX IF NOT EXISTS idx_notifications_channel ON notification_history(channel);
 """
 
 
@@ -755,4 +808,230 @@ class SQLiteDeploymentRepository:
             metadata=meta,
             created_at=_parse_dt(row["created_at"]),
             updated_at=_parse_dt(row["updated_at"]),
+        )
+
+
+class SQLiteIngestionRepository:
+    """Persistent storage for ingested items and ingestion runs."""
+
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def save_item(self, item: Any) -> bool:
+        meta_json = json.dumps(dict(redact_value(item.metadata or {})))
+        now_str = _iso(datetime.now(UTC))
+        ts_str = _iso(item.timestamp) if item.timestamp else None
+
+        with self.db._conn:
+            try:
+                self.db._conn.execute(
+                    """
+                    INSERT INTO ingested_items (
+                        item_id, source, title, url, author,
+                        timestamp, content, metadata, ingested_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item.id, item.source, item.title, item.url,
+                        item.author, ts_str, item.content, meta_json, now_str,
+                    ),
+                )
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def is_item_seen(self, item_id: str) -> bool:
+        cur = self.db._conn.execute("SELECT 1 FROM ingested_items WHERE item_id = ?", (item_id,))
+        return cur.fetchone() is not None
+
+    def save_run(self, run: Any) -> None:
+        with self.db._conn:
+            self.db._conn.execute(
+                """
+                INSERT INTO ingestion_runs (
+                    run_id, source, items_fetched, items_new, status, error, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    items_fetched = excluded.items_fetched,
+                    items_new = excluded.items_new,
+                    status = excluded.status,
+                    error = excluded.error;
+                """,
+                (
+                    run.run_id, run.source, run.items_fetched, run.items_new,
+                    run.status, run.error, _iso(run.created_at),
+                ),
+            )
+
+    def list_items(self, *, source: str | None = None, limit: int = 100) -> tuple[Any, ...]:
+        from orchestrator.ingestion.models import TrendItem
+
+        query = "SELECT * FROM ingested_items WHERE 1=1"
+        params: list[Any] = []
+        if source:
+            query += " AND source = ?"
+            params.append(source)
+        query += " ORDER BY ingested_at DESC LIMIT ?"
+        params.append(limit)
+
+        cur = self.db._conn.execute(query, params)
+        items = []
+        for r in cur.fetchall():
+            meta = json.loads(r["metadata"]) if r["metadata"] else {}
+            items.append(
+                TrendItem(
+                    id=r["item_id"],
+                    source=r["source"],
+                    title=r["title"],
+                    url=r["url"],
+                    author=r["author"],
+                    timestamp=_parse_dt(r["timestamp"]),
+                    content=r["content"],
+                    metadata=meta,
+                )
+            )
+        return tuple(items)
+
+
+class SQLiteTrendSignalRepository:
+    """Persistent storage for detected trend signals."""
+
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def save_signal(self, signal: Any) -> None:
+        sources_json = json.dumps(list(signal.sources))
+        item_ids_json = json.dumps(list(signal.item_ids))
+        meta_json = json.dumps(dict(redact_value(signal.metadata or {})))
+
+        with self.db._conn:
+            self.db._conn.execute(
+                """
+                INSERT INTO trend_signals (
+                    signal_id, topic, score, sources, item_ids, detected_at, metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(signal_id) DO UPDATE SET
+                    score = excluded.score,
+                    metadata = excluded.metadata;
+                """,
+                (
+                    signal.signal_id, signal.topic, signal.score, sources_json,
+                    item_ids_json, _iso(signal.detected_at), meta_json,
+                ),
+            )
+
+    def get_signal(self, signal_id: str) -> Any | None:
+        cur = self.db._conn.execute("SELECT * FROM trend_signals WHERE signal_id = ?", (signal_id,))
+        row = cur.fetchone()
+        return self._row_to_signal(row) if row else None
+
+    def list_signals(self, *, limit: int = 50) -> tuple[Any, ...]:
+        cur = self.db._conn.execute("SELECT * FROM trend_signals ORDER BY score DESC, detected_at DESC LIMIT ?", (limit,))
+        return tuple(self._row_to_signal(r) for r in cur.fetchall())
+
+    def _row_to_signal(self, row: sqlite3.Row) -> Any:
+        from orchestrator.trends.detector import TrendSignal
+
+        sources = tuple(json.loads(row["sources"]))
+        item_ids = tuple(json.loads(row["item_ids"]))
+        meta = json.loads(row["metadata"]) if row["metadata"] else {}
+        return TrendSignal(
+            signal_id=row["signal_id"],
+            topic=row["topic"],
+            score=row["score"],
+            sources=sources,
+            item_ids=item_ids,
+            detected_at=_parse_dt(row["detected_at"]) or datetime.now(UTC),
+            metadata=meta,
+        )
+
+
+class SQLiteNotificationRepository:
+    """Persistent storage for notification history and duplicate prevention."""
+
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def save_notification(self, result: Any, metadata: Mapping[str, Any] | None = None) -> None:
+        meta_clean = dict(redact_value(metadata or {}))
+        meta_json = json.dumps(meta_clean)
+        now_str = _iso(result.timestamp)
+
+        with self.db._conn:
+            self.db._conn.execute(
+                """
+                INSERT INTO notification_history (
+                    notification_id, channel, destination, title, status, error, metadata, created_at, sent_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(notification_id) DO UPDATE SET
+                    status = excluded.status,
+                    error = excluded.error,
+                    sent_at = excluded.sent_at;
+                """,
+                (
+                    result.notification_id,
+                    result.channel.value if hasattr(result.channel, "value") else str(result.channel),
+                    result.destination,
+                    meta_clean.get("title", ""),
+                    result.status,
+                    result.error,
+                    meta_json,
+                    now_str,
+                    now_str if result.status == "sent" else None,
+                ),
+            )
+
+    def get_notification(self, notification_id: str) -> Any | None:
+        cur = self.db._conn.execute("SELECT * FROM notification_history WHERE notification_id = ?", (notification_id,))
+        row = cur.fetchone()
+        return self._row_to_record(row) if row else None
+
+    def list_notifications(
+        self,
+        *,
+        channel: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> tuple[Any, ...]:
+        query = "SELECT * FROM notification_history WHERE 1=1"
+        params: list[Any] = []
+        if channel:
+            query += " AND channel = ?"
+            params.append(channel)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+
+        cur = self.db._conn.execute(query, params)
+        return tuple(self._row_to_record(r) for r in cur.fetchall())
+
+    def is_duplicate_notification(self, *, dedup_key: str, window_seconds: int = 1800) -> bool:
+        now_ts = datetime.now(UTC).timestamp()
+        cur = self.db._conn.execute(
+            """
+            SELECT created_at, metadata FROM notification_history
+            WHERE status = 'sent'
+            ORDER BY created_at DESC LIMIT 100
+            """
+        )
+        for r in cur.fetchall():
+            meta = json.loads(r["metadata"]) if r["metadata"] else {}
+            if meta.get("dedup_key") == dedup_key:
+                dt = _parse_dt(r["created_at"])
+                if dt and (now_ts - dt.timestamp()) < window_seconds:
+                    return True
+        return False
+
+    def _row_to_record(self, row: sqlite3.Row) -> Any:
+        from orchestrator.notifications.models import NotificationChannel, NotificationResult
+
+        return NotificationResult(
+            notification_id=row["notification_id"],
+            channel=NotificationChannel(row["channel"]),
+            destination=row["destination"],
+            status=row["status"],
+            error=row["error"],
+            timestamp=_parse_dt(row["created_at"]) or datetime.now(UTC),
         )

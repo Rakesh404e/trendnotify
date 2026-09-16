@@ -1,4 +1,4 @@
-"""Central capability names used by policy and tool integrations."""
+"""Defines fine-grained capability identifiers for TrendNotify."""
 
 from __future__ import annotations
 
@@ -22,11 +22,14 @@ class Capability(StrEnum):
     LLM_ROUTE = "llm.route"
     DEPLOYMENT_EXECUTE = "deployment.execute"
     DEPLOYMENT_ROLLBACK = "deployment.rollback"
+    SOURCE_READ = "source.read"
+    RSS_READ = "rss.read"
+    REDDIT_READ = "reddit.read"
+    HACKERNEWS_READ = "hackernews.read"
+    NOTIFICATION_SEND = "notification.send"
 
 
 def capability_name(capability: Capability | str) -> str:
-    """Normalize a capability while allowing future explicitly configured names."""
-    value = str(capability).strip()
-    if not value or "." not in value:
-        raise ValueError("capability must be a non-empty dotted name")
-    return value
+    if isinstance(capability, Capability):
+        return capability.value
+    return str(capability)

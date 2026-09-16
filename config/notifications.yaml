@@ -1,0 +1,22 @@
+{
+  "channels": {
+    "webhook": {
+      "enabled": true,
+      "rate_limit_per_minute": 30,
+      "cooldown_seconds": 1800,
+      "timeout_seconds": 10
+    },
+    "discord": {
+      "enabled": true,
+      "rate_limit_per_minute": 20,
+      "cooldown_seconds": 1800,
+      "timeout_seconds": 10
+    },
+    "telegram": {
+      "enabled": true,
+      "rate_limit_per_minute": 20,
+      "cooldown_seconds": 1800,
+      "timeout_seconds": 10
+    }
+  }
+}

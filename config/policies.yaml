@@ -15,6 +15,11 @@
     {"capability": "secrets.rotate", "allowed_roles": ["orchestrator", "security"], "denied_roles": [], "approval_required": true},
     {"capability": "llm.route", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false, "constraints": {"endpoint": ["omniroute-local"]}},
     {"capability": "deployment.execute", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": true, "constraints": {"environment": ["development", "staging", "production"]}},
-    {"capability": "deployment.rollback", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "social", "research"], "approval_required": false}
+    {"capability": "deployment.rollback", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "social", "research"], "approval_required": false},
+    {"capability": "source.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
+    {"capability": "rss.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
+    {"capability": "reddit.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
+    {"capability": "hackernews.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
+    {"capability": "notification.send", "allowed_roles": ["orchestrator", "notification", "delivery"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": false, "constraints": {"channel": ["webhook", "discord", "telegram"]}}
   ]
 }

@@ -1,0 +1,31 @@
+{
+  "sources": [
+    {
+      "source_name": "hackernews",
+      "enabled": true,
+      "endpoint": "https://hacker-news.firebaseio.com/v0",
+      "poll_interval_seconds": 300,
+      "max_items": 30,
+      "timeout_seconds": 10,
+      "category": "technology"
+    },
+    {
+      "source_name": "tech_rss",
+      "enabled": true,
+      "endpoint": "https://news.ycombinator.com/rss",
+      "poll_interval_seconds": 600,
+      "max_items": 25,
+      "timeout_seconds": 10,
+      "category": "technology"
+    },
+    {
+      "source_name": "reddit_tech",
+      "enabled": true,
+      "endpoint": "https://www.reddit.com/r/technology/hot.json",
+      "poll_interval_seconds": 600,
+      "max_items": 25,
+      "timeout_seconds": 10,
+      "category": "technology"
+    }
+  ]
+}
