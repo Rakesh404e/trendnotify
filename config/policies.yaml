@@ -1,7 +1,8 @@
 {
   "policies": [
-    {"capability": "github.read", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false},
+    {"capability": "github.read", "allowed_roles": ["orchestrator", "research", "developer", "qa", "security"], "denied_roles": [], "approval_required": false},
     {"capability": "github.create_branch", "allowed_roles": ["orchestrator", "developer"], "denied_roles": [], "approval_required": false},
+    {"capability": "github.commit", "allowed_roles": ["orchestrator", "developer"], "denied_roles": ["social", "qa", "security"], "approval_required": false},
     {"capability": "github.create_pr", "allowed_roles": ["orchestrator", "developer"], "denied_roles": [], "approval_required": false},
     {"capability": "github.merge_pr", "allowed_roles": ["orchestrator"], "denied_roles": ["developer"], "approval_required": true},
     {"capability": "aws.read", "allowed_roles": ["orchestrator", "devops", "security"], "denied_roles": [], "approval_required": false},

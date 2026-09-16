@@ -1,25 +1,25 @@
-"""SQLite implementation of durable task, plan, history, memory, and audit storage."""
+"""SQLite persistence layer for tasks, plans, execution history, memory, and audit logging."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 import json
 import logging
-import sqlite3
-from datetime import UTC, datetime
 from pathlib import Path
+import sqlite3
 from types import MappingProxyType
 from typing import Any, Mapping
-from uuid import uuid4
 
 from orchestrator.core.agent import AgentRole
 from orchestrator.core.task import RetryPolicy, Task, TaskResult, TaskStatus
-from orchestrator.planning.models import (
-    Objective,
-    Plan,
-    PlanStatus,
-    TaskDependency,
-)
 from orchestrator.memory.scoped import MemoryCategory, MemoryItem, MemoryScope
+from orchestrator.persistence.interfaces import (
+    ExecutionHistoryRepository,
+    PlanRepository,
+    ScopedMemoryRepository,
+    TaskRepository,
+)
+from orchestrator.planning.models import Objective, Plan, PlanStatus
 from orchestrator.security.audit import AuditEvent
 from orchestrator.security.redaction import redact_value
 
@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     error TEXT,
     result_summary TEXT,
     result_output TEXT,
+    locked_by TEXT,
+    locked_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -109,15 +111,21 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
-CREATE INDEX IF NOT EXISTS idx_tasks_plan_id ON tasks(plan_id);
-CREATE INDEX IF NOT EXISTS idx_memory_search ON scoped_memory(category, scope, scope_id, key);
-CREATE INDEX IF NOT EXISTS idx_history_task_id ON execution_history(task_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_plan ON tasks(plan_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_locked ON tasks(locked_by, locked_at);
+CREATE INDEX IF NOT EXISTS idx_plans_status ON plans(status);
+CREATE INDEX IF NOT EXISTS idx_exec_history_task ON execution_history(task_id);
+CREATE INDEX IF NOT EXISTS idx_exec_history_agent ON execution_history(agent_id);
+CREATE INDEX IF NOT EXISTS idx_scoped_memory_lookup ON scoped_memory(scope, scope_id, category, key);
+CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id);
 """
 
 
-def _iso(dt: datetime | None) -> str:
+def _iso(dt: datetime | None) -> str | None:
     if dt is None:
-        return datetime.now(UTC).isoformat()
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC).isoformat()
     return dt.isoformat()
 
 
@@ -131,8 +139,6 @@ def _parse_dt(dt_str: str | None) -> datetime:
 
 
 class SQLiteDatabase:
-    """Manages SQLite connection lifecycle, WAL pragma, schema evolution, and atomic transactions."""
-
     def __init__(self, db_path: str | Path = ":memory:") -> None:
         self.db_path = str(db_path)
         if self.db_path != ":memory:":
@@ -147,6 +153,13 @@ class SQLiteDatabase:
             self._conn.execute("PRAGMA synchronous = NORMAL;")
             self._conn.execute("PRAGMA foreign_keys = ON;")
             self._conn.executescript(SCHEMA_SQL)
+
+            cursor = self._conn.execute("PRAGMA table_info(tasks)")
+            cols = {row["name"] for row in cursor.fetchall()}
+            if "locked_by" not in cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN locked_by TEXT;")
+            if "locked_at" not in cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN locked_at TEXT;")
 
             cur = self._conn.execute("SELECT version FROM schema_version WHERE version = ?", (SCHEMA_VERSION,))
             if not cur.fetchone():
@@ -186,8 +199,8 @@ class SQLiteTaskRepository:
                 INSERT INTO tasks (
                     task_id, parent_task_id, plan_id, title, role, requested_capabilities,
                     payload, assigned_agent_id, status, retry_count, max_retries,
-                    dependencies, error, result_summary, result_output, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    dependencies, error, result_summary, result_output, locked_by, locked_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id) DO UPDATE SET
                     status = excluded.status,
                     assigned_agent_id = excluded.assigned_agent_id,
@@ -195,6 +208,8 @@ class SQLiteTaskRepository:
                     error = excluded.error,
                     result_summary = excluded.result_summary,
                     result_output = excluded.result_output,
+                    locked_by = excluded.locked_by,
+                    locked_at = excluded.locked_at,
                     updated_at = excluded.updated_at;
                 """,
                 (
@@ -213,6 +228,8 @@ class SQLiteTaskRepository:
                     task.error,
                     res_summary,
                     res_output,
+                    task.locked_by,
+                    _iso(task.locked_at) if task.locked_at else None,
                     _iso(task.created_at),
                     _iso(task.updated_at),
                 ),
@@ -252,14 +269,46 @@ class SQLiteTaskRepository:
         )
         return tuple(self._row_to_task(r) for r in cur.fetchall())
 
+    def acquire_task_lock(self, task_id: str, worker_id: str, timeout_seconds: float = 300.0) -> bool:
+        now = datetime.now(UTC)
+        threshold = (now - timedelta(seconds=timeout_seconds)).isoformat()
+        now_str = now.isoformat()
+        with self.db._conn:
+            cur = self.db._conn.execute(
+                """
+                UPDATE tasks
+                SET locked_by = ?, locked_at = ?
+                WHERE task_id = ?
+                  AND (
+                      locked_by IS NULL
+                      OR locked_by = ?
+                      OR locked_at < ?
+                  );
+                """,
+                (worker_id, now_str, task_id, worker_id, threshold),
+            )
+            return cur.rowcount > 0
+
+    def release_task_lock(self, task_id: str, worker_id: str) -> bool:
+        with self.db._conn:
+            cur = self.db._conn.execute(
+                """
+                UPDATE tasks
+                SET locked_by = NULL, locked_at = NULL
+                WHERE task_id = ? AND locked_by = ?;
+                """,
+                (task_id, worker_id),
+            )
+            return cur.rowcount > 0
+
     def _row_to_task(self, row: sqlite3.Row) -> Task:
         role = AgentRole(row["role"]) if row["role"] else None
         caps = frozenset(json.loads(row["requested_capabilities"]))
         payload = json.loads(row["payload"])
         deps = frozenset(json.loads(row["dependencies"]))
-
-        status_str = row["status"]
-        status = TaskStatus(status_str)
+        status = TaskStatus(row["status"])
+        locked_by = row["locked_by"] if "locked_by" in row.keys() else None
+        locked_at = _parse_dt(row["locked_at"]) if ("locked_at" in row.keys() and row["locked_at"]) else None
 
         return Task(
             task_id=row["task_id"],
@@ -275,6 +324,8 @@ class SQLiteTaskRepository:
             plan_id=row["plan_id"],
             dependencies=deps,
             role=role,
+            locked_by=locked_by,
+            locked_at=locked_at,
             created_at=_parse_dt(row["created_at"]),
             updated_at=_parse_dt(row["updated_at"]),
         )
@@ -335,10 +386,10 @@ class SQLitePlanRepository:
             constraints=json.loads(row["objective_constraints"]),
         )
 
+        from orchestrator.planning.models import TaskDependency
         deps_data = json.loads(row["dependencies"])
         deps = tuple(TaskDependency(d[0], d[1], d[2]) for d in deps_data)
 
-        # Retrieve tasks belonging to plan
         task_cur = self.db._conn.execute("SELECT * FROM tasks WHERE plan_id = ?", (plan_id,))
         repo = SQLiteTaskRepository(self.db)
         tasks = tuple(repo._row_to_task(r) for r in task_cur.fetchall())
@@ -390,8 +441,9 @@ class SQLiteExecutionHistoryRepository:
             self.db._conn.execute(
                 """
                 INSERT INTO execution_history (
-                    agent_id, task_id, status, retry_count, start_time, end_time,
-                    result_summary, error, metadata, created_at
+                    agent_id, task_id, status, retry_count,
+                    start_time, end_time, result_summary, error,
+                    metadata, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -547,7 +599,8 @@ class SQLiteAuditLogger:
             self.db._conn.execute(
                 """
                 INSERT INTO audit_log (
-                    timestamp, actor_id, action, result, capability, request_id, task_id, metadata
+                    timestamp, actor_id, action, result,
+                    capability, request_id, task_id, metadata
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -597,3 +650,5 @@ class SQLiteAuditLogger:
                 )
             )
         return tuple(events)
+
+    get_events = list_events

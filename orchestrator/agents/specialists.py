@@ -1,12 +1,17 @@
-"""Foundational specialist agents returning controlled not-implemented results."""
+"""Specialist agents registration for Developer, QA, Security, and remaining stubs."""
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from orchestrator.core.agent import AgentDescriptor, AgentRole
 from orchestrator.core.task import Task, TaskResult
+from orchestrator.security.capabilities import Capability
+from orchestrator.agents.developer import create_developer_agent
+from orchestrator.agents.qa import create_qa_agent
+from orchestrator.agents.security import create_security_agent
 
 logger = logging.getLogger(__name__)
 
@@ -52,3 +57,17 @@ def register_foundation_specialists(registry: Any, coordinator: Any = None) -> N
             registry.register(descriptor, handler)
         except ValueError:
             pass
+
+
+def register_engineering_agents(registry: Any, coordinator: Any, repo_dir: Path | str | None = None) -> None:
+    """Register real autonomous Developer, QA, and Security specialist agents for Phase 7."""
+    effective_repo = Path(repo_dir).resolve() if repo_dir else Path("/home/ssm-user/trendnotify")
+
+    dev_desc, dev_handler = create_developer_agent(coordinator, effective_repo)
+    registry.register(dev_desc, dev_handler)
+
+    qa_desc, qa_handler = create_qa_agent(coordinator)
+    registry.register(qa_desc, qa_handler)
+
+    sec_desc, sec_handler = create_security_agent(coordinator)
+    registry.register(sec_desc, sec_handler)

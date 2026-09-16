@@ -8,6 +8,7 @@ from enum import StrEnum
 class Capability(StrEnum):
     GITHUB_READ = "github.read"
     GITHUB_CREATE_BRANCH = "github.create_branch"
+    GITHUB_COMMIT = "github.commit"
     GITHUB_CREATE_PR = "github.create_pr"
     GITHUB_MERGE_PR = "github.merge_pr"
     AWS_READ = "aws.read"

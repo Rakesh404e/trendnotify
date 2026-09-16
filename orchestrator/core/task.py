@@ -49,6 +49,8 @@ class Task:
     plan_id: str | None = None
     dependencies: frozenset[str] = field(default_factory=frozenset)
     role: AgentRole | None = None
+    locked_by: str | None = None
+    locked_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -76,6 +78,8 @@ class Task:
         dependencies: frozenset[str] | None = None,
         role: AgentRole | None = None,
         task_id: str | None = None,
+        locked_by: str | None = None,
+        locked_at: datetime | None = None,
     ) -> "Task":
         if not title.strip():
             raise ValueError("task title must not be empty")
@@ -90,6 +94,8 @@ class Task:
             plan_id=plan_id,
             dependencies=dependencies or frozenset(),
             role=role,
+            locked_by=locked_by,
+            locked_at=locked_at,
         )
 
     def transition(
@@ -99,6 +105,8 @@ class Task:
         assigned_agent_id: str | None = None,
         retry_count: int | None = None,
         error: str | None = None,
+        locked_by: str | None = None,
+        locked_at: datetime | None = None,
     ) -> "Task":
         return replace(
             self,
@@ -108,6 +116,8 @@ class Task:
             else self.assigned_agent_id,
             retry_count=retry_count if retry_count is not None else self.retry_count,
             error=error if error is not None else self.error,
+            locked_by=locked_by if locked_by is not None else self.locked_by,
+            locked_at=locked_at if locked_at is not None else self.locked_at,
             updated_at=datetime.now(UTC),
         )
 
