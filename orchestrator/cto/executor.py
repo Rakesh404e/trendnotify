@@ -40,6 +40,7 @@ class CTOExecutor:
         execution_repo: SQLiteExecutionStateRepository,
         workspace_repo: Any | None = None,
         interpreter: CTOInterpreter | None = None,
+        reasoner: Any | None = None,
     ) -> None:
         self.policy_engine = policy_engine
         self.audit_logger = audit_logger
@@ -47,7 +48,8 @@ class CTOExecutor:
         self.execution_manager = execution_manager
         self.execution_repo = execution_repo
         self.workspace_repo = workspace_repo
-        self.interpreter = interpreter or CTOInterpreter()
+        self.reasoner = reasoner
+        self.interpreter = interpreter or CTOInterpreter(reasoner=reasoner)
 
     def _get_product(self, product_id: str) -> Any | None:
         if hasattr(self.product_repo, "get_product"):
@@ -182,6 +184,35 @@ class CTOExecutor:
                 "allowed_areas": list(cto_req.allowed_areas),
             }
         ]
+
+        # 4.5. Reason on objective via OmniRoute if reasoner is available
+        if self.reasoner and hasattr(self.reasoner, "reason_on_objective"):
+            try:
+                decomp = self.reasoner.reason_on_objective(
+                    cto_req.mission,
+                    cto_req.product_id,
+                    cto_req.workspace_id,
+                    actor_id=actor_id,
+                )
+                if decomp:
+                    decisions.append({
+                        "decision": "Objective Decomposed via OmniRoute",
+                        "rationale": decomp.strategy_rationale,
+                        "evidence": f"Capabilities: {', '.join(decomp.capabilities_required[:4])}, Tasks: {len(decomp.engineering_tasks)}",
+                        "risk_assessment": decomp.risk_assessment,
+                    })
+                    self.audit_logger.record(
+                        actor_id=actor_id,
+                        action="cto.reasoning_completed",
+                        result="succeeded",
+                        metadata={
+                            "product_id": cto_req.product_id,
+                            "capabilities_required": list(decomp.capabilities_required),
+                            "tasks_count": len(decomp.engineering_tasks),
+                        },
+                    )
+            except Exception as r_err:
+                logger.warning("CTO reasoner encountered error: %s", r_err)
 
         # 5. For SUPERVISED and AUTONOMOUS modes, execute autonomous cycle
         if mode_enum in (AutonomousMode.SUPERVISED, AutonomousMode.AUTONOMOUS):
@@ -323,6 +354,7 @@ class CTOExecutor:
         return self.execute_request(cto_req, actor_id=actor_id, actor_role=actor_role)
 
     handle_prompt = submit_request
+    execute_natural_language = submit_request
 
     def list_pending_approvals(self, product_id: str, workspace_id: str = "default") -> list[ApprovalRequestView]:
         """Lists any actions currently paused waiting for human operator approval."""
