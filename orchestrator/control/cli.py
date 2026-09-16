@@ -1,15 +1,22 @@
-"""CLI tool for local TrendNotify control plane operations."""
+"""Command Line Interface for TrendNotify Control Plane."""
 
 from __future__ import annotations
 
 import argparse
+from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 import sys
 
 from orchestrator.config import load_configuration
 from orchestrator.control.service import ControlPlane
+from orchestrator.core.agent import AgentRole
 from orchestrator.core.policy import PolicyEngine
+from orchestrator.operator.models import OpportunityStatus
+from orchestrator.operator.observation import ObserverRegistry, PlatformProductObserver
+from orchestrator.operator.service import AutonomousProductOperator
+from orchestrator.operator.sqlite import SQLiteOperatorCycleRepository, SQLiteOpportunityRepository
 from orchestrator.persistence.sqlite import (
     SQLiteAuditLogger,
     SQLiteConfigVersionRepository,
@@ -21,16 +28,19 @@ from orchestrator.persistence.sqlite import (
     SQLiteTopicFilterRepository,
     SQLiteTrendSignalRepository,
 )
+from orchestrator.products.base import ProductRegistry
 from orchestrator.products.sqlite import SQLiteProductRepository, SQLiteWorkspaceRepository
-from orchestrator.trends.filter import TopicFilterCriteria
+from orchestrator.products.trend_intelligence import TREND_INTELLIGENCE_DESCRIPTOR, TrendIntelligenceProduct
+from orchestrator.products.trend_intelligence.observer import TrendIntelligenceObserver
 
 
-def create_cli_control_plane(db_path: str = "/home/ssm-user/trendnotify/data/trendnotify.db", config_dir: str = "/home/ssm-user/trendnotify/config") -> ControlPlane:
+def build_control_plane(db_path: str = "data/trendnotify.db") -> ControlPlane:
+    config_dir = Path(os.environ.get("TRENDNOTIFY_CONFIG_DIR", "config"))
+    config = load_configuration(config_dir)
+    policy_engine = PolicyEngine(config.policy_rules)
+
     db = SQLiteDatabase(db_path)
-    config = load_configuration(Path(config_dir))
-    policy = PolicyEngine(list(config.policy_rules))
-    audit = SQLiteAuditLogger(db)
-
+    audit_logger = SQLiteAuditLogger(db)
     control_repo = SQLiteControlStateRepository(db)
     source_repo = SQLiteSourceControlRepository(db)
     filter_repo = SQLiteTopicFilterRepository(db)
@@ -40,10 +50,32 @@ def create_cli_control_plane(db_path: str = "/home/ssm-user/trendnotify/data/tre
     notif_repo = SQLiteNotificationRepository(db)
     product_repo = SQLiteProductRepository(db)
     workspace_repo = SQLiteWorkspaceRepository(db)
+    opportunity_repo = SQLiteOpportunityRepository(db)
+    cycle_repo = SQLiteOperatorCycleRepository(db)
+
+    # Register default trend intelligence product if not present
+    registry = ProductRegistry()
+    registry.register(TREND_INTELLIGENCE_DESCRIPTOR)
+    if not product_repo.get_product("trend_intelligence"):
+        product_repo.save_product(TrendIntelligenceProduct().to_product())
+
+    observer_reg = ObserverRegistry(default_observer=PlatformProductObserver(task_repo=task_repo))
+    trend_obs = TrendIntelligenceObserver(signal_repo=signal_repo, notification_repo=notif_repo, task_repo=task_repo)
+    observer_reg.register_observer("trend_intelligence", trend_obs)
+
+    operator_service = AutonomousProductOperator(
+        policy_engine=policy_engine,
+        audit_logger=audit_logger,
+        product_repo=product_repo,
+        task_repo=task_repo,
+        opportunity_repo=opportunity_repo,
+        cycle_repo=cycle_repo,
+        observer_registry=observer_reg,
+    )
 
     return ControlPlane(
-        policy_engine=policy,
-        audit_logger=audit,
+        policy_engine=policy_engine,
+        audit_logger=audit_logger,
         control_repo=control_repo,
         source_repo=source_repo,
         filter_repo=filter_repo,
@@ -53,159 +85,156 @@ def create_cli_control_plane(db_path: str = "/home/ssm-user/trendnotify/data/tre
         notification_repo=notif_repo,
         product_repo=product_repo,
         workspace_repo=workspace_repo,
+        product_registry=registry,
+        operator_service=operator_service,
+        opportunity_repo=opportunity_repo,
+        cycle_repo=cycle_repo,
     )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="TrendNotify Control Plane CLI")
-    parser.add_argument("--db", default="/home/ssm-user/trendnotify/data/trendnotify.db", help="Path to SQLite database")
-    parser.add_argument("--config", default="/home/ssm-user/trendnotify/config", help="Path to config directory")
-    parser.add_argument("--user", default="cli-admin", help="Actor identity (default: cli-admin)")
-    parser.add_argument("--role", default="admin", help="Actor role (admin, operator, auditor)")
-    parser.add_argument("--json", action="store_true", help="Output in JSON format")
+    parser = argparse.ArgumentParser(description="TrendNotify Operational Control Plane")
+    parser.add_argument("--actor", default=os.environ.get("USER", "admin"), help="Caller ID")
+    parser.add_argument("--role", default="admin", help="Role (admin, operator, auditor, etc.)")
+    parser.add_argument("--db", default=os.environ.get("TRENDNOTIFY_DB", "data/trendnotify.db"), help="Database path")
+    parser.add_argument("--json", action="store_true", help="Output results as JSON")
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    subparsers.add_parser("status", help="View control status")
-    subparsers.add_parser("view-config", help="View runtime configuration")
+    # Runtime Commands
+    subparsers.add_parser("status", help="Get operational status")
+    p_pause = subparsers.add_parser("pause-runtime", help="Pause autonomous loops")
+    p_pause.add_argument("--reason", default="", help="Reason for pausing")
+    p_resume = subparsers.add_parser("resume-runtime", help="Resume autonomous loops")
+    p_resume.add_argument("--reason", default="", help="Reason for resuming")
 
-    p_pause = subparsers.add_parser("pause-runtime", help="Pause runtime execution")
-    p_pause.add_argument("--reason", default=None, help="Reason for pausing")
+    # Source Commands
+    subparsers.add_parser("list-sources", help="List external sources")
+    p_pause_s = subparsers.add_parser("pause-source", help="Pause a source")
+    p_pause_s.add_argument("source", help="Source name")
+    p_resume_s = subparsers.add_parser("resume-source", help="Resume a source")
+    p_resume_s.add_argument("source", help="Source name")
+    p_cfg_s = subparsers.add_parser("configure-source", help="Set polling interval")
+    p_cfg_s.add_argument("source", help="Source name")
+    p_cfg_s.add_argument("--interval", type=float, required=True, help="Interval in seconds")
 
-    p_resume = subparsers.add_parser("resume-runtime", help="Resume runtime execution")
-    p_resume.add_argument("--reason", default=None, help="Reason for resuming")
+    # Ingestion & Research Triggers
+    p_trig_in = subparsers.add_parser("trigger-ingestion", help="Trigger ingestion")
+    p_trig_in.add_argument("source", help="Source name")
+    p_trig_res = subparsers.add_parser("trigger-research", help="Trigger research")
+    p_trig_res.add_argument("topic", help="Topic to research")
 
-    # Platform Product controls
-    subparsers.add_parser("list-products", help="List registered platform products")
-    p_get_prod = subparsers.add_parser("get-product", help="Inspect a specific product")
-    p_get_prod.add_argument("product_id")
+    # Product and Workspace Commands
+    subparsers.add_parser("list-products", help="List all registered platform products")
+    p_get_prod = subparsers.add_parser("get-product", help="Get details for a product")
+    p_get_prod.add_argument("product_id", help="Product ID")
+    p_pause_prod = subparsers.add_parser("pause-product", help="Pause a product")
+    p_pause_prod.add_argument("product_id", help="Product ID")
+    p_pause_prod.add_argument("--reason", default="", help="Reason")
+    p_res_prod = subparsers.add_parser("resume-product", help="Resume a product")
+    p_res_prod.add_argument("product_id", help="Product ID")
+    p_res_prod.add_argument("--reason", default="", help="Reason")
 
-    p_pause_prod = subparsers.add_parser("pause-product", help="Pause a specific product")
-    p_pause_prod.add_argument("product_id")
-    p_pause_prod.add_argument("--reason", default=None)
+    subparsers.add_parser("list-workspaces", help="List workspaces")
+    p_cr_ws = subparsers.add_parser("create-workspace", help="Create a workspace")
+    p_cr_ws.add_argument("workspace_id", help="Workspace ID")
+    p_cr_ws.add_argument("name", help="Workspace Name")
+    p_cr_ws.add_argument("product_id", help="Associated Product ID")
 
-    p_resume_prod = subparsers.add_parser("resume-product", help="Resume a specific product")
-    p_resume_prod.add_argument("product_id")
-    p_resume_prod.add_argument("--reason", default=None)
+    # Operator and Opportunities Commands
+    p_list_opp = subparsers.add_parser("list-opportunities", help="List discovered opportunities")
+    p_list_opp.add_argument("--product", default=None, help="Filter by product ID")
+    p_list_opp.add_argument("--status", default=None, help="Filter by status (detected, qualified, rejected)")
+    p_get_opp = subparsers.add_parser("get-opportunity", help="Get opportunity details")
+    p_get_opp.add_argument("opportunity_id", help="Opportunity ID")
 
-    # Workspace controls
-    p_list_ws = subparsers.add_parser("list-workspaces", help="List workspaces")
-    p_list_ws.add_argument("--product", default=None, help="Filter by product_id")
+    p_trig_op = subparsers.add_parser("trigger-operator-cycle", help="Trigger autonomous operator cycle")
+    p_trig_op.add_argument("product_id", help="Product ID to operate")
+    p_trig_op.add_argument("--workspace", default="default", help="Workspace ID")
 
-    p_create_ws = subparsers.add_parser("create-workspace", help="Create a workspace")
-    p_create_ws.add_argument("workspace_id")
-    p_create_ws.add_argument("--name", required=True)
-    p_create_ws.add_argument("--product", required=True)
+    p_op_stat = subparsers.add_parser("operator-status", help="Get operator telemetry and recent cycles")
+    p_op_stat.add_argument("--product", default=None, help="Filter by product ID")
 
-    p_src_pause = subparsers.add_parser("pause-source", help="Pause an ingestion source")
-    p_src_pause.add_argument("source", help="Source name (e.g. reddit, hackernews, rss)")
-    p_src_pause.add_argument("--reason", default=None)
-
-    p_src_res = subparsers.add_parser("resume-source", help="Resume an ingestion source")
-    p_src_res.add_argument("source", help="Source name")
-    p_src_res.add_argument("--reason", default=None)
-
-    p_src_cfg = subparsers.add_parser("configure-source", help="Configure source interval")
-    p_src_cfg.add_argument("source", help="Source name")
-    p_src_cfg.add_argument("--interval", type=float, required=True, help="Polling interval in seconds")
-    p_src_cfg.add_argument("--reason", default=None)
-
-    p_src_rst = subparsers.add_parser("reset-source-backoff", help="Reset backoff for a source")
-    p_src_rst.add_argument("source", help="Source name")
-
-    subparsers.add_parser("list-sources", help="List all sources and states")
-
-    p_tasks = subparsers.add_parser("list-tasks", help="List active/recent tasks")
-    p_tasks.add_argument("--status", default=None, help="Filter by task status")
-    p_tasks.add_argument("--limit", type=int, default=20)
-
-    p_trends = subparsers.add_parser("list-trends", help="List detected trend signals")
-    p_trends.add_argument("--limit", type=int, default=20)
-
-    p_notifs = subparsers.add_parser("list-notifications", help="List recent notifications")
-    p_notifs.add_argument("--limit", type=int, default=20)
-
-    p_filter = subparsers.add_parser("configure-topic-filter", help="Configure topic filter rules")
-    p_filter.add_argument("--allow", default="", help="Comma-separated allowed keywords")
-    p_filter.add_argument("--block", default="", help="Comma-separated blocked keywords")
-    p_filter.add_argument("--min-score", type=float, default=1.5)
-    p_filter.add_argument("--min-diversity", type=int, default=1)
-    p_filter.add_argument("--threshold", type=float, default=2.0)
-    p_filter.add_argument("--reason", default=None)
-
-    subparsers.add_parser("view-topic-filter", help="View active topic filter")
-
-    p_research = subparsers.add_parser("trigger-research", help="Trigger a manual research task")
-    p_research.add_argument("topic", help="Topic to research")
+    # Queries
+    subparsers.add_parser("list-tasks", help="List tasks")
+    subparsers.add_parser("list-trends", help="List signals")
+    subparsers.add_parser("list-notifications", help="List alerts")
 
     args = parser.parse_args()
+    cp = build_control_plane(args.db)
 
     try:
-        cp = create_cli_control_plane(args.db, args.config)
-        result: dict[str, Any] = {}
+        role = AgentRole(args.role)
+        result: Any = None
 
-        if args.command == "status" or args.command == "view-config":
-            result = cp.view_config(actor_id=args.user, actor_role=args.role)
+        if args.command == "status":
+            result = cp.get_runtime_status(args.actor, role)
         elif args.command == "pause-runtime":
-            result = cp.pause_runtime(actor_id=args.user, actor_role=args.role, reason=args.reason)
+            result = cp.pause_runtime(args.actor, role, reason=args.reason)
         elif args.command == "resume-runtime":
-            result = cp.resume_runtime(actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "list-products":
-            result = {"status": "succeeded", "products": cp.list_products(actor_id=args.user, actor_role=args.role)}
-        elif args.command == "get-product":
-            result = {"status": "succeeded", "product": cp.get_product(args.product_id, actor_id=args.user, actor_role=args.role)}
-        elif args.command == "pause-product":
-            result = cp.pause_product(args.product_id, actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "resume-product":
-            result = cp.resume_product(args.product_id, actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "list-workspaces":
-            result = {"status": "succeeded", "workspaces": cp.list_workspaces(product_id=args.product, actor_id=args.user, actor_role=args.role)}
-        elif args.command == "create-workspace":
-            result = cp.create_workspace(args.workspace_id, args.name, args.product, actor_id=args.user, actor_role=args.role)
-        elif args.command == "pause-source":
-            result = cp.pause_source(args.source, actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "resume-source":
-            result = cp.resume_source(args.source, actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "configure-source":
-            result = cp.configure_source(args.source, args.interval, actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "reset-source-backoff":
-            result = cp.reset_source_backoff(args.source, actor_id=args.user, actor_role=args.role)
+            result = cp.resume_runtime(args.actor, role, reason=args.reason)
         elif args.command == "list-sources":
-            result = cp.list_sources(actor_id=args.user, actor_role=args.role)
-        elif args.command == "list-tasks":
-            result = cp.list_tasks(status=args.status, limit=args.limit, actor_id=args.user, actor_role=args.role)
-        elif args.command == "list-trends":
-            result = cp.list_trends(limit=args.limit, actor_id=args.user, actor_role=args.role)
-        elif args.command == "list-notifications":
-            result = cp.list_notifications(limit=args.limit, actor_id=args.user, actor_role=args.role)
-        elif args.command == "configure-topic-filter":
-            allow = tuple(k.strip() for k in args.allow.split(",") if k.strip())
-            block = tuple(k.strip() for k in args.block.split(",") if k.strip())
-            crit = TopicFilterCriteria(allowed_keywords=allow, blocked_keywords=block, min_score=args.min_score, min_source_diversity=args.min_diversity, notification_threshold=args.threshold)
-            result = cp.configure_topic_filter(crit, actor_id=args.user, actor_role=args.role, reason=args.reason)
-        elif args.command == "view-topic-filter":
-            result = cp.get_topic_filter(actor_id=args.user, actor_role=args.role)
+            result = cp.list_sources(args.actor, role)
+        elif args.command == "pause-source":
+            result = cp.pause_source(args.source, args.actor, role)
+        elif args.command == "resume-source":
+            result = cp.resume_source(args.source, args.actor, role)
+        elif args.command == "configure-source":
+            result = cp.configure_source(args.source, args.interval, args.actor, role)
+        elif args.command == "trigger-ingestion":
+            result = cp.trigger_ingestion(args.source, args.actor, role)
         elif args.command == "trigger-research":
-            result = cp.trigger_research(args.topic, actor_id=args.user, actor_role=args.role)
+            result = cp.trigger_research(args.topic, args.actor, role)
+        elif args.command == "list-products":
+            result = cp.list_products(args.actor, role)
+        elif args.command == "get-product":
+            result = cp.get_product(args.product_id, args.actor, role)
+        elif args.command == "pause-product":
+            result = cp.pause_product(args.product_id, args.actor, role, reason=args.reason)
+        elif args.command == "resume-product":
+            result = cp.resume_product(args.product_id, args.actor, role, reason=args.reason)
+        elif args.command == "list-workspaces":
+            result = cp.list_workspaces(args.actor, role)
+        elif args.command == "create-workspace":
+            result = cp.create_workspace(args.workspace_id, args.name, args.product_id, args.actor, role)
+        elif args.command == "list-opportunities":
+            result = cp.list_opportunities(args.actor, role, product_id=args.product, status=args.status)
+        elif args.command == "get-opportunity":
+            result = cp.get_opportunity(args.opportunity_id, args.actor, role)
+        elif args.command == "trigger-operator-cycle":
+            result = cp.trigger_operator_cycle(args.product_id, args.workspace, args.actor, role)
+        elif args.command == "operator-status":
+            result = cp.get_operator_status(args.actor, role, product_id=args.product)
+        elif args.command == "list-tasks":
+            result = cp.list_tasks(args.actor, role)
+        elif args.command == "list-trends":
+            result = cp.list_trends(args.actor, role)
+        elif args.command == "list-notifications":
+            result = cp.list_notifications(args.actor, role)
 
         if args.json:
-            print(json.dumps(result, indent=2))
+            print(json.dumps(result, indent=2, default=str))
         else:
             print("=" * 60)
             print(f"Control Command Result: {args.command}")
             print("=" * 60)
-            for k, v in result.items():
-                if isinstance(v, (dict, list)):
-                    print(f"{k}:")
-                    print(json.dumps(v, indent=2))
-                else:
-                    print(f"{k:<20}: {v}")
+            if isinstance(result, dict):
+                for k, v in result.items():
+                    if isinstance(v, (dict, list)):
+                        print(f"{k}:\n{json.dumps(v, indent=2, default=str)}")
+                    else:
+                        print(f"{k:<20}: {v}")
+            elif isinstance(result, list):
+                print(json.dumps(result, indent=2, default=str))
+            else:
+                print(result)
             print("=" * 60)
+
+    except PermissionError as err:
+        print(f"AUTHORIZATION DENIED: {err}", file=sys.stderr)
+        sys.exit(2)
     except Exception as err:
-        if args.json:
-            print(json.dumps({"status": "failed", "error": str(err)}, indent=2))
-        else:
-            print(f"ERROR: {err}", file=sys.stderr)
+        print(f"COMMAND FAILED: {err}", file=sys.stderr)
         sys.exit(1)
 
 

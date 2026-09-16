@@ -21,10 +21,6 @@ from orchestrator.persistence.interfaces import (
     TopicFilterRepository,
     TrendSignalRepository,
 )
-from orchestrator.products.base import Product, ProductRegistry, ProductStatus
-from orchestrator.products.interfaces import ProductRepository, WorkspaceRepository
-from orchestrator.products.trend_intelligence import TREND_INTELLIGENCE_DESCRIPTOR, TrendIntelligenceProduct
-from orchestrator.products.workspace import Workspace
 from orchestrator.security.audit import AuditLogger
 from orchestrator.security.capabilities import Capability
 from orchestrator.trends.filter import TopicFilterCriteria
@@ -51,10 +47,22 @@ class ControlPlane:
         scheduler: Any = None,
         delivery_loop: Any = None,
         orchestrator: Any = None,
-        product_repo: ProductRepository | None = None,
-        workspace_repo: WorkspaceRepository | None = None,
-        product_registry: ProductRegistry | None = None,
+        product_repo: Any = None,
+        workspace_repo: Any = None,
+        product_registry: Any = None,
+        operator_service: Any = None,
+        opportunity_repo: Any = None,
+        cycle_repo: Any = None,
     ) -> None:
+        self.product_repo = product_repo
+        self.workspace_repo = workspace_repo
+        self.product_registry = product_registry
+        self.operator_service = operator_service
+        self.opportunity_repo = opportunity_repo
+        self.cycle_repo = cycle_repo
+        if self.product_repo and not self.product_repo.get_product("trend_intelligence"):
+            from orchestrator.products.trend_intelligence import TrendIntelligenceProduct
+            self.product_repo.save_product(TrendIntelligenceProduct().to_product())
         self.policy_engine = policy_engine
         self.audit_logger = audit_logger
         self.control_repo = control_repo
@@ -68,26 +76,15 @@ class ControlPlane:
         self.delivery_loop = delivery_loop
         self.orchestrator = orchestrator
 
-        self.product_repo = product_repo
-        self.workspace_repo = workspace_repo
-        self.product_registry = product_registry or ProductRegistry()
-        self.product_registry.register(TREND_INTELLIGENCE_DESCRIPTOR)
-
-        if self.product_repo and not self.product_repo.get_product("trend_intelligence"):
-            try:
-                self.product_repo.save_product(TrendIntelligenceProduct().to_product())
-            except Exception:
-                pass
-
     def _authorize(self, actor_id: str, actor_role: str | AgentRole, capability: Capability | str) -> None:
         role_enum = actor_role if isinstance(actor_role, AgentRole) else AgentRole(actor_role)
-        cap_val = capability.value if hasattr(capability, "value") else str(capability)
-        agent_desc = AgentDescriptor(
+        cap_val = capability if isinstance(capability, Capability) else Capability(capability)
+        desc = AgentDescriptor(
             agent_id=actor_id,
             role=role_enum,
             capabilities=frozenset({cap_val}),
         )
-        decision = self.policy_engine.evaluate(agent=agent_desc, capability=cap_val)
+        decision = self.policy_engine.evaluate(desc, cap_val)
         if not decision.permitted:
             self.audit_logger.record(
                 actor_id=actor_id,
@@ -97,99 +94,6 @@ class ControlPlane:
                 metadata={"reason": decision.reason, "role": str(role_enum)},
             )
             raise PermissionError(f"Action denied: {decision.reason}")
-
-    # --- Platform Product Controls ---
-    def list_products(self, *, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> list[dict[str, Any]]:
-        self._authorize(actor_id, actor_role, Capability.PRODUCT_READ)
-        products = []
-        if self.product_repo:
-            for p in self.product_repo.list_products():
-                products.append(p.to_dict())
-        else:
-            for desc in self.product_registry.list_descriptors():
-                products.append(desc.to_dict())
-        return products
-
-    def get_product(self, product_id: str, *, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any] | None:
-        self._authorize(actor_id, actor_role, Capability.PRODUCT_READ)
-        if self.product_repo:
-            p = self.product_repo.get_product(product_id)
-            if p:
-                return p.to_dict()
-        desc = self.product_registry.get_descriptor(product_id)
-        return desc.to_dict() if desc else None
-
-    def pause_product(self, product_id: str, *, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, reason: str | None = None) -> dict[str, Any]:
-        self._authorize(actor_id, actor_role, Capability.PRODUCT_MANAGE)
-        if not self.product_repo:
-            raise RuntimeError("Product repository not configured")
-        prod = self.product_repo.get_product(product_id)
-        if not prod:
-            raise ValueError(f"Unknown product: {product_id}")
-        self.product_repo.set_product_status(product_id, ProductStatus.PAUSED)
-        self.version_repo.record_change(
-            config_type=f"product:{product_id}",
-            previous_value={"status": prod.status.value},
-            new_value={"status": ProductStatus.PAUSED.value},
-            changed_by=actor_id,
-            reason=reason or "Product paused via Control Plane",
-        )
-        self.audit_logger.record(
-            actor_id=actor_id,
-            action="product.paused",
-            result="paused",
-            capability=Capability.PRODUCT_MANAGE,
-            metadata={"product_id": product_id, "reason": reason},
-        )
-        return {"status": "succeeded", "product_id": product_id, "product_status": "paused"}
-
-    def resume_product(self, product_id: str, *, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, reason: str | None = None) -> dict[str, Any]:
-        self._authorize(actor_id, actor_role, Capability.PRODUCT_MANAGE)
-        if not self.product_repo:
-            raise RuntimeError("Product repository not configured")
-        prod = self.product_repo.get_product(product_id)
-        if not prod:
-            raise ValueError(f"Unknown product: {product_id}")
-        self.product_repo.set_product_status(product_id, ProductStatus.ACTIVE)
-        self.version_repo.record_change(
-            config_type=f"product:{product_id}",
-            previous_value={"status": prod.status.value},
-            new_value={"status": ProductStatus.ACTIVE.value},
-            changed_by=actor_id,
-            reason=reason or "Product resumed via Control Plane",
-        )
-        self.audit_logger.record(
-            actor_id=actor_id,
-            action="product.resumed",
-            result="active",
-            capability=Capability.PRODUCT_MANAGE,
-            metadata={"product_id": product_id, "reason": reason},
-        )
-        return {"status": "succeeded", "product_id": product_id, "product_status": "active"}
-
-    # --- Workspace Controls ---
-    def list_workspaces(self, *, product_id: str | None = None, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> list[dict[str, Any]]:
-        self._authorize(actor_id, actor_role, Capability.WORKSPACE_READ)
-        if not self.workspace_repo:
-            return []
-        return [w.to_dict() for w in self.workspace_repo.list_workspaces(product_id=product_id)]
-
-    def create_workspace(self, workspace_id: str, name: str, product_id: str, *, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
-        self._authorize(actor_id, actor_role, Capability.WORKSPACE_CREATE)
-        if not re.match(r"^[a-zA-Z0-9_\-]{2,64}$", workspace_id):
-            raise ValueError(f"Invalid workspace_id: {workspace_id}")
-        if not self.workspace_repo:
-            raise RuntimeError("Workspace repository not configured")
-        ws = Workspace(workspace_id=workspace_id, name=name, product_id=product_id)
-        self.workspace_repo.save_workspace(ws)
-        self.audit_logger.record(
-            actor_id=actor_id,
-            action="workspace.created",
-            result="created",
-            capability=Capability.WORKSPACE_CREATE,
-            metadata={"workspace_id": workspace_id, "name": name, "product_id": product_id},
-        )
-        return {"status": "succeeded", "workspace": ws.to_dict()}
 
     def pause_runtime(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, reason: str | None = None) -> dict[str, Any]:
         self._authorize(actor_id, actor_role, Capability.RUNTIME_PAUSE)
@@ -357,4 +261,97 @@ class ControlPlane:
             "recent_versions": list(self.version_repo.list_versions(limit=10)),
         }
 
-    get_status = view_config
+    # Compatibility
+    def get_status(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        return self.view_config(actor_id, actor_role)
+
+    def get_runtime_status(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        return self.view_config(actor_id, actor_role)
+
+    # Products & Workspaces
+    def list_products(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> list[dict[str, Any]]:
+        self._authorize(actor_id, actor_role, Capability.PRODUCT_READ)
+        if not getattr(self, "product_repo", None):
+            return []
+        products = self.product_repo.list_products()
+        return [p.to_dict() for p in products]
+
+    def get_product(self, product_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any] | None:
+        self._authorize(actor_id, actor_role, Capability.PRODUCT_READ)
+        if not getattr(self, "product_repo", None):
+            return None
+        p = self.product_repo.get_product(product_id)
+        return p.to_dict() if p else None
+
+    def pause_product(self, product_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, reason: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.PRODUCT_MANAGE)
+        if getattr(self, "product_repo", None):
+            from orchestrator.products.base import ProductStatus
+            self.product_repo.update_status(product_id, ProductStatus.PAUSED)
+        self.audit_logger.record(actor_id=actor_id, action="product.paused", result="succeeded", capability=Capability.PRODUCT_MANAGE, metadata={"product_id": product_id, "reason": reason})
+        return {"status": "succeeded", "product_id": product_id, "product_status": "paused"}
+
+    def resume_product(self, product_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, reason: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.PRODUCT_MANAGE)
+        if getattr(self, "product_repo", None):
+            from orchestrator.products.base import ProductStatus
+            self.product_repo.update_status(product_id, ProductStatus.ACTIVE)
+        self.audit_logger.record(actor_id=actor_id, action="product.resumed", result="succeeded", capability=Capability.PRODUCT_MANAGE, metadata={"product_id": product_id, "reason": reason})
+        return {"status": "succeeded", "product_id": product_id, "product_status": "active"}
+
+    def list_workspaces(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> list[dict[str, Any]]:
+        self._authorize(actor_id, actor_role, Capability.WORKSPACE_READ)
+        if not getattr(self, "workspace_repo", None):
+            return []
+        workspaces = self.workspace_repo.list_workspaces(product_id=product_id)
+        return [w.to_dict() for w in workspaces]
+
+    def create_workspace(self, workspace_id: str, name: str, product_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.WORKSPACE_CREATE)
+        from orchestrator.products.workspace import Workspace
+        ws = Workspace(workspace_id=workspace_id, name=name, product_id=product_id)
+        if getattr(self, "workspace_repo", None):
+            self.workspace_repo.save_workspace(ws)
+        self.audit_logger.record(actor_id=actor_id, action="workspace.created", result="succeeded", capability=Capability.WORKSPACE_CREATE, metadata={"workspace_id": workspace_id, "product_id": product_id})
+        return {"status": "succeeded", "workspace": ws.to_dict()}
+
+    # Operator & Opportunities
+    def list_opportunities(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+        self._authorize(actor_id, actor_role, Capability.OPPORTUNITY_READ)
+        if not getattr(self, "opportunity_repo", None):
+            return []
+        from orchestrator.operator.models import OpportunityStatus
+        stat_enum = OpportunityStatus(status) if status else None
+        opps = self.opportunity_repo.list_opportunities(product_id=product_id, status=stat_enum)
+        return [o.to_dict() for o in opps]
+
+    def get_opportunity(self, opportunity_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any] | None:
+        self._authorize(actor_id, actor_role, Capability.OPPORTUNITY_READ)
+        if not getattr(self, "opportunity_repo", None):
+            return None
+        opp = self.opportunity_repo.get_opportunity(opportunity_id)
+        return opp.to_dict() if opp else None
+
+    def trigger_operator_cycle(self, product_id: str, workspace_id: str = "default", actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_TRIGGER)
+        if not getattr(self, "operator_service", None):
+            raise RuntimeError("AutonomousProductOperator is not initialized on this control plane")
+        role_enum = actor_role if isinstance(actor_role, AgentRole) else AgentRole(actor_role)
+        result = self.operator_service.run_cycle(
+            product_id=product_id,
+            workspace_id=workspace_id,
+            actor_id=actor_id,
+            actor_role=role_enum,
+        )
+        return result.to_dict()
+
+    def get_operator_status(self, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_READ)
+        cycles = self.cycle_repo.list_cycles(product_id=product_id, limit=5) if getattr(self, "cycle_repo", None) else ()
+        opps = self.opportunity_repo.list_opportunities(product_id=product_id) if getattr(self, "opportunity_repo", None) else ()
+        return {
+            "status": "succeeded",
+            "product_id": product_id or "all",
+            "total_opportunities": len(opps),
+            "recent_cycles": [c.to_dict() for c in cycles],
+        }

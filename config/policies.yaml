@@ -1,34 +1,35 @@
 {
   "policies": [
-    {"capability": "github.read", "allowed_roles": ["orchestrator", "research", "developer", "qa", "security"], "denied_roles": [], "approval_required": false},
-    {"capability": "github.create_branch", "allowed_roles": ["orchestrator", "developer"], "denied_roles": [], "approval_required": false},
-    {"capability": "github.commit", "allowed_roles": ["orchestrator", "developer"], "denied_roles": ["social", "qa", "security"], "approval_required": false},
-    {"capability": "github.create_pr", "allowed_roles": ["orchestrator", "developer"], "denied_roles": [], "approval_required": false},
-    {"capability": "github.merge_pr", "allowed_roles": ["orchestrator"], "denied_roles": ["developer"], "approval_required": true},
-    {"capability": "aws.read", "allowed_roles": ["orchestrator", "devops", "security"], "denied_roles": [], "approval_required": false},
-    {"capability": "aws.deploy", "allowed_roles": ["orchestrator", "devops"], "denied_roles": [], "approval_required": true, "constraints": {"environment": ["staging"]}},
-    {"capability": "docker.manage", "allowed_roles": ["orchestrator", "devops"], "denied_roles": [], "approval_required": true},
-    {"capability": "payments.manage", "allowed_roles": ["orchestrator", "payments"], "denied_roles": [], "approval_required": true},
-    {"capability": "social.draft", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": false},
-    {"capability": "social.publish", "allowed_roles": ["orchestrator", "social"], "denied_roles": [], "approval_required": true},
-    {"capability": "secrets.read", "allowed_roles": ["orchestrator", "security"], "denied_roles": ["developer", "social"], "approval_required": true},
-    {"capability": "secrets.rotate", "allowed_roles": ["orchestrator", "security"], "denied_roles": [], "approval_required": true},
-    {"capability": "llm.route", "allowed_roles": ["orchestrator", "research", "developer", "qa"], "denied_roles": [], "approval_required": false, "constraints": {"endpoint": ["omniroute-local"]}},
-    {"capability": "deployment.execute", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": true, "constraints": {"environment": ["development", "staging", "production"]}},
-    {"capability": "deployment.rollback", "allowed_roles": ["orchestrator", "devops"], "denied_roles": ["developer", "social", "research"], "approval_required": false},
-    {"capability": "source.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
-    {"capability": "rss.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
-    {"capability": "reddit.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
-    {"capability": "hackernews.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
-    {"capability": "notification.send", "allowed_roles": ["orchestrator", "notification", "delivery"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": false, "constraints": {"channel": ["webhook", "discord", "telegram"]}},
-    
+    {"capability": "github.read", "allowed_roles": ["developer", "security", "qa", "orchestrator", "admin"], "denied_roles": [], "approval_required": false},
+    {"capability": "github.create_branch", "allowed_roles": ["developer", "orchestrator", "admin"], "denied_roles": ["security", "qa"], "approval_required": false},
+    {"capability": "github.commit", "allowed_roles": ["developer", "admin"], "denied_roles": ["security", "qa", "research"], "approval_required": false},
+    {"capability": "github.create_pr", "allowed_roles": ["developer", "orchestrator", "admin"], "denied_roles": ["security", "qa", "research"], "approval_required": false},
+    {"capability": "github.merge_pr", "allowed_roles": ["admin"], "denied_roles": ["developer", "security", "qa", "research", "orchestrator"], "approval_required": true},
+
+    {"capability": "aws.read", "allowed_roles": ["admin", "operator", "orchestrator", "security"], "denied_roles": [], "approval_required": false},
+    {"capability": "aws.deploy", "allowed_roles": ["admin"], "denied_roles": ["developer", "research", "qa"], "approval_required": true},
+
+    {"capability": "secrets.read", "allowed_roles": ["orchestrator", "admin"], "denied_roles": ["developer", "qa", "security", "research"], "approval_required": false},
+    {"capability": "secrets.rotate", "allowed_roles": ["admin"], "denied_roles": ["developer", "qa", "security", "research", "orchestrator"], "approval_required": true},
+
+    {"capability": "llm.route", "allowed_roles": ["research", "developer", "qa", "security", "orchestrator", "admin"], "denied_roles": [], "approval_required": false},
+
+    {"capability": "deployment.execute", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["developer", "research", "qa"], "approval_required": false},
+    {"capability": "deployment.rollback", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["developer", "research", "qa"], "approval_required": false},
+
+    {"capability": "source.read", "allowed_roles": ["research", "orchestrator", "admin"], "denied_roles": ["developer", "qa", "security"], "approval_required": false},
+    {"capability": "rss.read", "allowed_roles": ["research", "orchestrator", "admin"], "denied_roles": ["developer", "qa", "security"], "approval_required": false},
+    {"capability": "reddit.read", "allowed_roles": ["research", "orchestrator", "admin"], "denied_roles": ["developer", "qa", "security"], "approval_required": false},
+    {"capability": "hackernews.read", "allowed_roles": ["research", "orchestrator", "admin"], "denied_roles": ["developer", "qa", "security"], "approval_required": false},
+    {"capability": "notification.send", "allowed_roles": ["orchestrator", "admin", "operator"], "denied_roles": ["developer", "qa", "security", "research"], "approval_required": false},
+
     {"capability": "runtime.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
-    {"capability": "runtime.pause", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research", "social"], "approval_required": false},
-    {"capability": "runtime.resume", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research", "social"], "approval_required": false},
-    {"capability": "source.configure", "allowed_roles": ["admin"], "denied_roles": ["operator", "auditor", "developer", "research"], "approval_required": false},
+    {"capability": "runtime.pause", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
+    {"capability": "runtime.resume", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
+    {"capability": "source.configure", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
     {"capability": "source.pause", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
     {"capability": "source.resume", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
-    {"capability": "ingestion.trigger", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["auditor", "social"], "approval_required": false},
+    {"capability": "ingestion.trigger", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
     {"capability": "trend.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator", "research"], "denied_roles": [], "approval_required": false},
     {"capability": "notification.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
     {"capability": "task.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator", "research", "developer", "qa", "security"], "denied_roles": [], "approval_required": false},
@@ -42,6 +43,11 @@
     {"capability": "workspace.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
     {"capability": "workspace.create", "allowed_roles": ["admin", "operator"], "denied_roles": ["developer", "qa", "security", "research"], "approval_required": false},
     {"capability": "workflow.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
-    {"capability": "workflow.execute", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["developer", "qa", "security"], "approval_required": false}
+    {"capability": "workflow.execute", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["developer", "qa", "security"], "approval_required": false},
+
+    {"capability": "operator.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
+    {"capability": "operator.trigger", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["developer", "qa", "security", "research"], "approval_required": false},
+    {"capability": "opportunity.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
+    {"capability": "opportunity.manage", "allowed_roles": ["admin", "operator"], "denied_roles": ["developer", "qa", "security", "research"], "approval_required": false}
   ]
 }

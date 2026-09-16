@@ -8,6 +8,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from orchestrator.products.objective import ProductObjective
 from orchestrator.security.capabilities import Capability
 
 
@@ -22,7 +23,7 @@ class ProductStatus(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class ProductDescriptor:
-    """Static metadata and capability boundaries for a product."""
+    """Static metadata, boundaries, and default objective for a product."""
 
     product_id: str
     name: str
@@ -30,6 +31,7 @@ class ProductDescriptor:
     version: str = "1.0.0"
     allowed_capabilities: frozenset[Capability] = field(default_factory=frozenset)
     default_config: Mapping[str, Any] = field(default_factory=dict)
+    objective: ProductObjective | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -39,12 +41,13 @@ class ProductDescriptor:
             "version": self.version,
             "allowed_capabilities": [c.value if hasattr(c, "value") else str(c) for c in self.allowed_capabilities],
             "default_config": dict(self.default_config),
+            "objective": self.objective.to_dict() if self.objective else None,
         }
 
 
 @dataclass(frozen=True, slots=True)
 class Product:
-    """Instantiated platform product with runtime status and configuration."""
+    """Instantiated platform product with runtime status, configuration, and objective."""
 
     product_id: str
     name: str
@@ -54,6 +57,7 @@ class Product:
     capabilities: frozenset[Capability] = field(default_factory=frozenset)
     configuration: Mapping[str, Any] = field(default_factory=dict)
     workspaces: tuple[str, ...] = ()
+    objective: ProductObjective | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -70,6 +74,7 @@ class Product:
             "capabilities": [c.value if hasattr(c, "value") else str(c) for c in self.capabilities],
             "configuration": dict(self.configuration),
             "workspaces": list(self.workspaces),
+            "objective": self.objective.to_dict() if self.objective else None,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
@@ -84,6 +89,8 @@ class Product:
         updated_raw = data.get("updated_at")
         created_at = datetime.fromisoformat(created_raw) if created_raw else datetime.now(UTC)
         updated_at = datetime.fromisoformat(updated_raw) if updated_raw else datetime.now(UTC)
+        raw_obj = data.get("objective")
+        obj = ProductObjective.from_dict(raw_obj) if raw_obj else None
         return cls(
             product_id=str(data["product_id"]),
             name=str(data.get("name", "")),
@@ -93,6 +100,7 @@ class Product:
             capabilities=caps,
             configuration=data.get("configuration") or {},
             workspaces=tuple(data.get("workspaces") or ()),
+            objective=obj,
             created_at=created_at,
             updated_at=updated_at,
         )

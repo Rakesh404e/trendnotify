@@ -52,6 +52,12 @@ class Capability(StrEnum):
     WORKFLOW_READ = "workflow.read"
     WORKFLOW_EXECUTE = "workflow.execute"
 
+    # Phase 13: Autonomous Product Operator
+    OPERATOR_READ = "operator.read"
+    OPERATOR_TRIGGER = "operator.trigger"
+    OPPORTUNITY_READ = "opportunity.read"
+    OPPORTUNITY_MANAGE = "opportunity.manage"
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):
