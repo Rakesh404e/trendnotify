@@ -43,6 +43,7 @@ from orchestrator.skills.sqlite import (
     SQLiteMCPRepository,
     SQLiteSkillRepository,
 )
+from orchestrator.tools.git_tools import register_git_tools
 from orchestrator.tools.llm_router import create_llm_router_tool
 from orchestrator.tools.tool_registry import ToolRegistry
 
@@ -79,6 +80,7 @@ def build_default_cto_executor(
         CapabilityRule(capability="deployment.execute", allowed_roles=frozenset({"admin", "operator", "orchestrator"})),
         CapabilityRule(capability="llm.route", allowed_roles=frozenset({"admin", "operator", "research", "developer", "security", "orchestrator", "qa"})),
         CapabilityRule(capability="github.commit", allowed_roles=frozenset({"developer", "admin", "orchestrator"})),
+        CapabilityRule(capability="github.create_branch", allowed_roles=frozenset({"developer", "admin", "orchestrator"})),
         CapabilityRule(capability="github.read", allowed_roles=frozenset({"developer", "qa", "orchestrator", "security", "admin"})),
         CapabilityRule(capability="code.write", allowed_roles=frozenset({"developer", "orchestrator"})),
         CapabilityRule(capability="test.run", allowed_roles=frozenset({"qa", "orchestrator"})),
@@ -93,6 +95,7 @@ def build_default_cto_executor(
     registry = AgentRegistry()
     tool_registry = ToolRegistry()
     tool_registry.register(create_llm_router_tool())
+    register_git_tools(tool_registry, resolved_repo)
 
     acquisition_service = AutonomousAcquisitionService(
         skill_repo=skill_repo,

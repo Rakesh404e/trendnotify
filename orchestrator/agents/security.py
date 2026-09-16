@@ -62,6 +62,12 @@ class SecurityAgent:
     def handle(self, task: Task) -> TaskResult:
         payload = task.payload
         files_to_check = payload.get("files", [])
+        if not files_to_check and ("campuspulse" in str(task.product_id).lower() or "campuspulse" in task.title.lower()):
+            files_to_check = [
+                "workspaces/campuspulse/index.html",
+                "workspaces/campuspulse/styles.css",
+                "workspaces/campuspulse/app.js",
+            ]
         code_diff = payload.get("diff")
 
         findings: list[SecurityFinding] = []
@@ -165,7 +171,11 @@ def create_security_agent(
     descriptor = AgentDescriptor(
         agent_id=agent_id,
         role=AgentRole.SECURITY,
-        capabilities=frozenset({Capability.GITHUB_READ}),
+        capabilities=frozenset({
+            Capability.GITHUB_READ,
+            "security.scan",
+            Capability.LLM_ROUTE,
+        }),
         display_name="TrendNotify Security Specialist",
     )
     handler = SecurityAgent(

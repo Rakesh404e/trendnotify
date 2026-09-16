@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;">
+  <title>CampusPulse - Campus Events & Student Information</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-container">
+      <div class="logo">
+        <span class="logo-icon">&#127963;</span>
+        <h1>CampusPulse</h1>
+      </div>
+      <div class="search-wrapper">
+        <input type="text" id="search-input" placeholder="Search events, clubs, announcements..." aria-label="Search">
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="controls-section">
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="events" role="tab" id="tab-events">Events</button>
+        <button class="tab-btn" data-tab="clubs" role="tab" id="tab-clubs">Clubs &amp; Societies</button>
+        <button class="tab-btn" data-tab="announcements" role="tab" id="tab-announcements">Announcements</button>
+        <button class="tab-btn" data-tab="bookmarks" role="tab" id="tab-bookmarks">Bookmarks (<span id="bookmark-count">0</span>)</button>
+      </nav>
+
+      <div class="category-filters" id="category-filters">
+        <span class="filter-label">Filter:</span>
+        <button class="category-btn active" data-category="all">All</button>
+        <button class="category-btn" data-category="academic">Academic</button>
+        <button class="category-btn" data-category="tech">Tech</button>
+        <button class="category-btn" data-category="sports">Sports</button>
+        <button class="category-btn" data-category="arts">Arts</button>
+        <button class="category-btn" data-category="social">Social</button>
+      </div>
+    </section>
+
+    <!-- State Panels -->
+    <div id="loading-indicator" class="loading-panel" style="display: none;">
+      <div class="spinner"></div>
+      <p>Loading campus information...</p>
+    </div>
+
+    <div id="error-state" class="state-panel error-panel" style="display: none;">
+      <span class="state-icon">&#9888;</span>
+      <h3>Something went wrong</h3>
+      <p id="error-message">Unable to load campus information.</p>
+      <button id="retry-btn" class="btn-primary">Retry</button>
+    </div>
+
+    <div id="empty-state" class="state-panel empty-panel" style="display: none;">
+      <span class="state-icon">&#128269;</span>
+      <h3>No results found</h3>
+      <p>Try adjusting your search query or category filter.</p>
+      <button id="reset-filter-btn" class="btn-secondary">Reset Filters</button>
+    </div>
+
+    <!-- Content Sections -->
+    <section id="events-section" class="tab-content active">
+      <div class="cards-grid" id="events-list"></div>
+    </section>
+
+    <section id="clubs-section" class="tab-content">
+      <div class="cards-grid" id="clubs-list"></div>
+    </section>
+
+    <section id="announcements-section" class="tab-content">
+      <div class="announcements-stack" id="announcements-list"></div>
+    </section>
+
+    <section id="bookmarks-section" class="tab-content">
+      <div class="cards-grid" id="bookmarks-list"></div>
+    </section>
+  </main>
+
+  <!-- Event Details Modal -->
+  <div id="event-modal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" id="modal-close-btn" aria-label="Close modal">&times;</button>
+      <div class="modal-header">
+        <span class="badge" id="modal-category">Category</span>
+        <h2 id="modal-title">Event Title</h2>
+        <p class="modal-meta">
+          <span id="modal-date">&#128197; Date</span> &bull; 
+          <span id="modal-time">&#9200; Time</span> &bull; 
+          <span id="modal-location">&#128205; Location</span>
+        </p>
+      </div>
+      <div class="modal-body">
+        <p id="modal-description">Event description goes here...</p>
+        <p class="modal-organizer"><strong>Organized by:</strong> <span id="modal-organizer">Club</span></p>
+      </div>
+      <div class="modal-footer">
+        <button id="modal-bookmark-btn" class="btn-bookmark">&#9734; Bookmark</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 CampusPulse &bull; Isolated Demonstration Workspace &bull; All data stays local</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

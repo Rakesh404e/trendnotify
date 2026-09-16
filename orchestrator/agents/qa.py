@@ -43,6 +43,8 @@ class QAAgent:
     def handle(self, task: Task) -> TaskResult:
         payload = task.payload
         test_target = payload.get("test_target")
+        if not test_target and ("campuspulse" in str(task.product_id).lower() or "campuspulse" in task.title.lower()):
+            test_target = "tests/test_campuspulse.py"
         test_args: dict[str, Any] = {}
         if test_target:
             test_args["test_target"] = str(test_target)
@@ -118,7 +120,11 @@ def create_qa_agent(
     descriptor = AgentDescriptor(
         agent_id=agent_id,
         role=AgentRole.QA,
-        capabilities=frozenset({Capability.GITHUB_READ}),
+        capabilities=frozenset({
+            Capability.GITHUB_READ,
+            "test.run",
+            Capability.LLM_ROUTE,
+        }),
         display_name="TrendNotify QA Specialist",
     )
     handler = QAAgent(

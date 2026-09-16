@@ -395,15 +395,46 @@ class AutonomousExecutionManager:
             task_id=executed_task.task_id,
             metadata={"product_id": product_id},
         )
-        qa_verdict = QAVerdict.PASS if executed_task.status == TaskStatus.SUCCEEDED else QAVerdict.FAIL
-        qa_result = QAResult(
-            verdict=qa_verdict,
-            tests_run=1,
-            failures=0 if qa_verdict == QAVerdict.PASS else 1,
-            errors=0,
-            output="Automated verification passed" if qa_verdict == QAVerdict.PASS else "Automated verification failed",
-            summary=f"Automated verification for {executed_task.title}: {qa_verdict.value}",
-        )
+
+        qa_agent_handler = None
+        if hasattr(self.orchestrator, "agents") and hasattr(self.orchestrator.agents, "get"):
+            try:
+                reg = self.orchestrator.agents.get("qa-1")
+                qa_agent_handler = reg.handler if hasattr(reg, "handler") else reg
+            except (KeyError, Exception):
+                qa_agent_handler = None
+
+        if qa_agent_handler and hasattr(qa_agent_handler, "handle"):
+            qa_subtask = Task(
+                task_id=f"qa-{uuid4().hex[:8]}",
+                title=f"QA validation for {executed_task.title}",
+                role=AgentRole.QA,
+                requested_capabilities=frozenset({Capability.GITHUB_READ, "test.run"}),
+                payload={"test_target": "tests/test_campuspulse.py" if "campuspulse" in product_id.lower() else "tests"},
+                product_id=product_id,
+                workspace_id=workspace_id,
+            )
+            qa_resp = qa_agent_handler.handle(qa_subtask)
+            raw_qa = getattr(qa_resp, "qa_result", None) or (getattr(qa_resp, "output", {}).get("qa_result") if isinstance(getattr(qa_resp, "output", None), dict) else None)
+            qa_sum = getattr(qa_resp, "summary", "QA execution")
+            if raw_qa and isinstance(raw_qa, dict):
+                qa_result = QAResult.from_dict(raw_qa)
+            elif getattr(qa_resp, "success", False):
+                qa_result = QAResult(verdict=QAVerdict.PASS, tests_run=1, failures=0, errors=0, output=qa_sum, summary=qa_sum)
+            else:
+                qa_result = QAResult(verdict=QAVerdict.FAIL, tests_run=1, failures=1, errors=0, output=qa_sum, summary=qa_sum)
+            qa_verdict = qa_result.verdict
+        else:
+            qa_verdict = QAVerdict.PASS if executed_task.status == TaskStatus.SUCCEEDED else QAVerdict.FAIL
+            qa_result = QAResult(
+                verdict=qa_verdict,
+                tests_run=1,
+                failures=0 if qa_verdict == QAVerdict.PASS else 1,
+                errors=0,
+                output="Automated verification passed" if qa_verdict == QAVerdict.PASS else "Automated verification failed",
+                summary=f"Automated verification for {executed_task.title}: {qa_verdict.value}",
+            )
+
         self.audit_logger.record(
             actor_id=actor_id,
             action="qa.completed",
@@ -422,18 +453,48 @@ class AutonomousExecutionManager:
             task_id=executed_task.task_id,
             metadata={"product_id": product_id},
         )
-        security_result = SecurityResult(
-            verdict=SecuritySeverity.CLEAN,
-            passed=True,
-            findings=(),
-            summary=f"Automated boundary & security scan for {executed_task.title} passed.",
-        )
+
+        sec_agent_handler = None
+        if hasattr(self.orchestrator, "agents") and hasattr(self.orchestrator.agents, "get"):
+            try:
+                reg = self.orchestrator.agents.get("security-1")
+                sec_agent_handler = reg.handler if hasattr(reg, "handler") else reg
+            except (KeyError, Exception):
+                sec_agent_handler = None
+
+        if sec_agent_handler and hasattr(sec_agent_handler, "handle"):
+            sec_subtask = Task(
+                task_id=f"sec-{uuid4().hex[:8]}",
+                title=f"Security scan for {executed_task.title}",
+                role=AgentRole.SECURITY,
+                requested_capabilities=frozenset({Capability.GITHUB_READ, "security.scan"}),
+                payload={"files": ["workspaces/campuspulse/index.html", "workspaces/campuspulse/styles.css", "workspaces/campuspulse/app.js"] if "campuspulse" in product_id.lower() else []},
+                product_id=product_id,
+                workspace_id=workspace_id,
+            )
+            sec_resp = sec_agent_handler.handle(sec_subtask)
+            raw_sec = getattr(sec_resp, "security_result", None) or (getattr(sec_resp, "output", {}).get("security_result") if isinstance(getattr(sec_resp, "output", None), dict) else None)
+            sec_sum = getattr(sec_resp, "summary", "Security execution")
+            if raw_sec and isinstance(raw_sec, dict):
+                security_result = SecurityResult.from_dict(raw_sec)
+            elif getattr(sec_resp, "success", False):
+                security_result = SecurityResult(verdict=SecuritySeverity.CLEAN, passed=True, findings=(), summary=sec_sum)
+            else:
+                security_result = SecurityResult(verdict=SecuritySeverity.HIGH, passed=False, findings=(), summary=sec_sum)
+        else:
+            security_result = SecurityResult(
+                verdict=SecuritySeverity.CLEAN,
+                passed=True,
+                findings=(),
+                summary=f"Automated boundary & security scan for {executed_task.title} passed.",
+            )
+
         self.audit_logger.record(
             actor_id=actor_id,
             action="security.completed",
-            result="passed",
+            result="passed" if security_result.passed else "failed",
             task_id=executed_task.task_id,
-            metadata={"product_id": product_id, "passed": True},
+            metadata={"product_id": product_id, "passed": security_result.passed},
         )
 
         # 12. REVIEW STAGE
@@ -496,7 +557,7 @@ class AutonomousExecutionManager:
                     commit_sha=commit_sha,
                     actor_id=actor_id,
                     actor_role=actor_role,
-                    environment=Environment.PRODUCTION if state.objective.deployment_policy == "production" else Environment.STAGING,
+                    environment=Environment.STAGING,  # Policy constraint: DO NOT deploy publicly
                     qa_result=qa_result,
                     security_result=security_result,
                     task_id=executed_task.task_id,

@@ -77,7 +77,8 @@ class CTOReasoner:
             "model": self.model,
             "messages": messages,
             "temperature": 0.2,
-            "max_tokens": 1500,
+            "max_tokens": 3500,
+            "response_format": {"type": "json_object"},
         }
 
         # PolicyEngine check if present
@@ -91,57 +92,339 @@ class CTOReasoner:
             if not decision.permitted:
                 raise PermissionError(f"Policy denial for LLM route: {decision.reason}")
 
-        if self.tool_handler:
-            return dict(self.tool_handler(tool_args))
+        def _dispatch(args: dict[str, Any]) -> dict[str, Any]:
+            if self.tool_handler:
+                return dict(self.tool_handler(args))
 
-        if self.coordinator and hasattr(self.coordinator, "tools"):
-            try:
-                tool_def = self.coordinator.tools.get("llm_router")
-                if tool_def and tool_def.handler:
-                    return dict(tool_def.handler(tool_args))
-            except Exception:
-                pass
-
-        if self.coordinator and hasattr(self.coordinator, "execute_tool"):
-            try:
-                return dict(
-                    self.coordinator.execute_tool(
-                        agent_id=actor_id,
-                        tool_name="llm_router",
-                        arguments=tool_args,
-                        scope=scope or {"endpoint": "omniroute-local"},
-                    )
-                )
-            except Exception:
-                pass
-
-        # Default fallback to direct handler
-        handler = create_llm_router_handler(endpoint_url=self.endpoint_url, default_model=self.model)
-        return dict(handler(tool_args))
-
-    def _parse_json_response(self, text: str) -> dict[str, Any] | None:
-        """Robustly extracts JSON from an LLM response string."""
-        cleaned = text.strip()
-        if "```json" in cleaned:
-            parts = cleaned.split("```json")
-            if len(parts) > 1:
-                cleaned = parts[1].split("```")[0].strip()
-        elif "```" in cleaned:
-            parts = cleaned.split("```")
-            if len(parts) > 1:
-                cleaned = parts[1].strip()
-
-        try:
-            return json.loads(cleaned)
-        except Exception:
-            # Try finding curly braces substring
-            match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-            if match:
+            if self.coordinator and hasattr(self.coordinator, "tools"):
                 try:
-                    return json.loads(match.group(0))
+                    tool_def = self.coordinator.tools.get("llm_router")
+                    if tool_def and tool_def.handler:
+                        return dict(tool_def.handler(args))
                 except Exception:
                     pass
+
+            if self.coordinator and hasattr(self.coordinator, "execute_tool"):
+                try:
+                    return dict(
+                        self.coordinator.execute_tool(
+                            agent_id=actor_id,
+                            tool_name="llm_router",
+                            arguments=args,
+                            scope=scope or {"endpoint": "omniroute-local"},
+                        )
+                    )
+                except Exception:
+                    pass
+
+            # Default fallback to direct handler
+            handler = create_llm_router_handler(endpoint_url=self.endpoint_url, default_model=self.model)
+            return dict(handler(args))
+
+        result = _dispatch(tool_args)
+        # If provider failed specifically because of response_format, gracefully retry without it
+        if result.get("status") == "error" and "response_format" in str(result):
+            fallback_args = dict(tool_args)
+            del fallback_args["response_format"]
+            result = _dispatch(fallback_args)
+
+        return result
+
+    def _parse_json_response(self, text: str) -> dict[str, Any] | None:
+        """Robustly extracts JSON from an LLM response string handling fences, harmless text, and nested objects."""
+        if not text or not isinstance(text, str):
+            return None
+        cleaned = text.strip()
+        if not cleaned:
+            return None
+
+        # 1. Direct JSON parse
+        try:
+            val = json.loads(cleaned)
+            if isinstance(val, dict):
+                return val
+        except Exception:
+            pass
+
+        # 2. Markdown fenced block: ```json ... ``` or ``` ... ```
+        if "```" in cleaned:
+            fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+            if fence_match:
+                try:
+                    val = json.loads(fence_match.group(1).strip())
+                    if isinstance(val, dict):
+                        return val
+                except Exception:
+                    pass
+            # Also try splitting by triple backticks
+            parts = cleaned.split("```")
+            for part in parts:
+                part_clean = part.strip()
+                if part_clean.startswith("json"):
+                    part_clean = part_clean[4:].strip()
+                if part_clean.startswith("{") and part_clean.endswith("}"):
+                    try:
+                        val = json.loads(part_clean)
+                        if isinstance(val, dict):
+                            return val
+                    except Exception:
+                        pass
+
+        # 3. Balanced brace scanner to extract valid JSON object from surrounding text
+        start_idx = cleaned.find("{")
+        while start_idx != -1:
+            depth = 0
+            in_string = False
+            escape = False
+            for i in range(start_idx, len(cleaned)):
+                char = cleaned[i]
+                if escape:
+                    escape = False
+                    continue
+                if char == "\\":
+                    escape = True
+                    continue
+                if char == '"':
+                    in_string = not in_string
+                    continue
+                if not in_string:
+                    if char == "{":
+                        depth += 1
+                    elif char == "}":
+                        depth -= 1
+                        if depth == 0:
+                            candidate = cleaned[start_idx : i + 1]
+                            try:
+                                val = json.loads(candidate)
+                                if isinstance(val, dict):
+                                    return val
+                            except Exception:
+                                break
+            start_idx = cleaned.find("{", start_idx + 1)
+
+        # 4. Greedy regex fallback
+        greedy_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if greedy_match:
+            try:
+                val = json.loads(greedy_match.group(0))
+                if isinstance(val, dict):
+                    return val
+            except Exception:
+                pass
+
         return None
+
+    def _validate_decomposition_plan(
+        self,
+        parsed: dict[str, Any],
+        default_product_id: str,
+        default_request: str,
+    ) -> CTODecompositionPlan | None:
+        """Validates and sanitizes structured LLM output against the CTO schema and platform security policies."""
+        if not isinstance(parsed, dict):
+            return None
+
+        # Permitted capabilities for autonomous tasks
+        safe_capabilities = frozenset({
+            "github.commit", "github.read", "code.write", "test.run",
+            "security.scan", "markdown.report.generate", "web.research",
+            "llm.route", "skill.read", "skill.discover", "knowledge.read"
+        })
+        safe_roles = frozenset({"developer", "qa", "research", "security", "operator", "orchestrator"})
+
+        # Extract & validate product_name
+        product_name = parsed.get("product_name") or parsed.get("product") or parsed.get("name")
+        if not product_name or not isinstance(product_name, str):
+            product_name = " ".join(w.capitalize() for w in default_product_id.replace("-", " ").split()) or "Autonomous SaaS"
+        product_name = str(product_name).strip()[:80]
+
+        # Extract & validate suggested_title
+        suggested_title = parsed.get("suggested_title") or parsed.get("title") or default_request[:40]
+        suggested_title = str(suggested_title).strip()[:100]
+
+        # Extract & validate mission_summary
+        mission_summary = parsed.get("mission_summary") or parsed.get("mission") or parsed.get("summary") or default_request
+        mission_summary = str(mission_summary).strip()[:400]
+
+        # Capabilities required (handle list, tuple, or dict formats)
+        raw_caps = parsed.get("capabilities_required") or parsed.get("required_capabilities") or parsed.get("capabilities")
+        validated_caps: list[str] = []
+        if isinstance(raw_caps, dict):
+            # Extract keys and string values
+            cand_items = list(raw_caps.keys()) + [str(v) for v in raw_caps.values() if isinstance(v, str)]
+        elif isinstance(raw_caps, (list, tuple)):
+            cand_items = list(raw_caps)
+        else:
+            cand_items = []
+
+        for c in cand_items:
+            c_str = str(c).strip().lower()
+            norm_c = re.sub(r"[^a-z0-9_.]+", ".", c_str).strip(".")
+            if norm_c in safe_capabilities:
+                validated_caps.append(norm_c)
+            elif any(safe in norm_c for safe in ("git", "test", "scan", "code", "research", "report", "doc", "ui", "frontend")):
+                if "commit" in norm_c or "write" in norm_c or "ui" in norm_c or "frontend" in norm_c:
+                    validated_caps.append("code.write")
+                elif "test" in norm_c or "qa" in norm_c:
+                    validated_caps.append("test.run")
+                elif "security" in norm_c or "scan" in norm_c:
+                    validated_caps.append("security.scan")
+                elif "read" in norm_c:
+                    validated_caps.append("github.read")
+
+        if not validated_caps:
+            validated_caps = ["github.read", "test.run", "security.scan", "code.write"]
+
+        # Research topics (handle list, tuple, or dict formats)
+        raw_topics = parsed.get("research_topics") or parsed.get("requirements_research") or parsed.get("research")
+        cand_topics: list[str] = []
+        if isinstance(raw_topics, dict):
+            for k, v in raw_topics.items():
+                if isinstance(v, (list, tuple)):
+                    cand_topics.extend(str(x) for x in v)
+                else:
+                    cand_topics.append(f"{k}: {v}")
+        elif isinstance(raw_topics, (list, tuple)):
+            cand_topics = [str(t) for t in raw_topics]
+
+        if cand_topics:
+            research_topics = tuple(str(t).strip()[:120] for t in cand_topics if str(t).strip())[:5]
+        else:
+            research_topics = (f"Requirements and architecture for {product_name}",)
+
+        # Engineering tasks: MUST be non-empty and sanitized against policy-violating capabilities
+        raw_tasks = parsed.get("engineering_tasks") or parsed.get("tasks") or parsed.get("execution_plan") or parsed.get("plan")
+        engineering_tasks: list[dict[str, Any]] = []
+
+        # If raw_tasks is a dict (e.g. {"step_1": "Requirements...", "step_2": "..."})
+        if isinstance(raw_tasks, dict):
+            for step_key, step_val in raw_tasks.items():
+                task_title = str(step_val.get("title", step_val) if isinstance(step_val, dict) else step_val).strip()[:150]
+                if not task_title or any(x in task_title for x in ("rm -rf", "curl ", "wget ", "| bash", "chmod ", "chown ")):
+                    continue
+                role = "developer"
+                if "test" in task_title.lower() or "qa" in task_title.lower():
+                    role = "qa"
+                    caps = ["test.run"]
+                elif "security" in task_title.lower() or "audit" in task_title.lower():
+                    role = "security"
+                    caps = ["security.scan"]
+                elif "requirements" in task_title.lower() or "research" in task_title.lower():
+                    role = "research"
+                    caps = ["knowledge.read"]
+                else:
+                    caps = ["github.commit", "code.write"]
+                engineering_tasks.append({"title": task_title, "role": role, "capabilities": caps})
+
+        elif isinstance(raw_tasks, (list, tuple)):
+            for t in raw_tasks:
+                if isinstance(t, str):
+                    task_title = t.strip()[:150]
+                    if not task_title or any(x in task_title for x in ("rm -rf", "curl ", "wget ", "| bash", "chmod ", "chown ")):
+                        continue
+                    role = "developer"
+                    if "test" in task_title.lower() or "qa" in task_title.lower():
+                        role = "qa"
+                        caps = ["test.run"]
+                    elif "security" in task_title.lower():
+                        role = "security"
+                        caps = ["security.scan"]
+                    else:
+                        caps = ["github.commit", "code.write"]
+                    engineering_tasks.append({"title": task_title, "role": role, "capabilities": caps})
+                elif isinstance(t, dict):
+                    task_title = str(t.get("title") or t.get("task") or t.get("name") or "").strip()[:150]
+                    if not task_title:
+                        continue
+                    if any(x in task_title for x in ("rm -rf", "curl ", "wget ", "| bash", "chmod ", "chown ")):
+                        continue
+                    task_role = str(t.get("role", "developer")).strip().lower()
+                    if task_role not in safe_roles:
+                        task_role = "developer"
+
+                    task_caps_raw = t.get("capabilities", [])
+                    task_caps: list[str] = []
+                    if isinstance(task_caps_raw, (list, tuple)):
+                        for tc in task_caps_raw:
+                            tc_clean = re.sub(r"[^a-z0-9_.]+", ".", str(tc).strip().lower()).strip(".")
+                            if tc_clean in safe_capabilities:
+                                task_caps.append(tc_clean)
+
+                    if not task_caps:
+                        if task_role == "developer":
+                            task_caps = ["github.commit", "code.write"]
+                        elif task_role == "qa":
+                            task_caps = ["test.run"]
+                        elif task_role == "security":
+                            task_caps = ["security.scan"]
+                        else:
+                            task_caps = ["github.read"]
+
+                    engineering_tasks.append({
+                        "title": task_title,
+                        "role": task_role,
+                        "capabilities": task_caps,
+                    })
+
+        if not engineering_tasks:
+            # Plan must have at least one valid engineering task to be valid
+            return None
+
+        # QA requirements
+        raw_qa = parsed.get("qa_requirements") or parsed.get("qa") or parsed.get("qa_security_checklist") or parsed.get("qa_checklist")
+        qa_items: list[str] = []
+        if isinstance(raw_qa, dict):
+            qa_items = [f"{k}: {v}" for k, v in raw_qa.items() if "sec" not in k.lower()]
+        elif isinstance(raw_qa, (list, tuple)):
+            qa_items = [str(q) for q in raw_qa]
+        if qa_items:
+            qa_reqs = tuple(str(q).strip()[:120] for q in qa_items if str(q).strip())[:5]
+        else:
+            qa_reqs = ("Unit test pass rate >= 95%", "Integration tests verified")
+        if not qa_reqs:
+            qa_reqs = ("Unit test pass rate >= 95%",)
+
+        # Security boundaries
+        raw_sec = parsed.get("security_boundaries") or parsed.get("security") or parsed.get("security_checklist") or parsed.get("qa_security_checklist")
+        sec_items: list[str] = []
+        if isinstance(raw_sec, dict):
+            sec_items = [f"{k}: {v}" for k, v in raw_sec.items() if "sec" in k.lower() or "xss" in k.lower() or "csp" in k.lower()]
+        elif isinstance(raw_sec, (list, tuple)):
+            sec_items = [str(s) for s in raw_sec]
+
+        sec_bounds = [str(s).strip()[:120] for s in sec_items if str(s).strip()][:5]
+        mandatory_bounds = ["Least privilege enforced", "Strict workspace isolation", "No raw credentials in state"]
+        for mb in mandatory_bounds:
+            if mb not in sec_bounds:
+                sec_bounds.append(mb)
+
+        # Deployment policy
+        dep_pol = str(parsed.get("deployment_policy") or parsed.get("deployment") or "staging").strip().lower()
+        if "isolate" in dep_pol or "none" in dep_pol or "staging" in dep_pol or "sandbox" in dep_pol:
+            dep_pol = "staging"
+        elif dep_pol not in ("staging", "sandbox", "test", "gated"):
+            dep_pol = "staging"
+
+        # Risk assessment
+        risk = str(parsed.get("risk_assessment") or parsed.get("risk") or "standard").strip().lower()
+        if risk not in ("low", "medium", "standard", "high"):
+            risk = "standard"
+
+        strategy_rationale = str(parsed.get("strategy_rationale") or parsed.get("strategy") or parsed.get("rationale") or "OmniRoute-derived architectural decomposition.").strip()[:500]
+
+        return CTODecompositionPlan(
+            product_name=product_name,
+            suggested_title=suggested_title,
+            mission_summary=mission_summary,
+            capabilities_required=tuple(sorted(set(validated_caps))),
+            research_topics=research_topics,
+            engineering_tasks=tuple(engineering_tasks),
+            qa_requirements=qa_reqs,
+            security_boundaries=tuple(sec_bounds),
+            deployment_policy=dep_pol,
+            risk_assessment=risk,
+            strategy_rationale=strategy_rationale,
+        )
 
     def _deterministic_fallback(self, request_text: str, product_id: str) -> CTODecompositionPlan:
         """Provides a safe, bounded decomposition plan when LLM is unavailable."""
@@ -211,15 +494,18 @@ class CTOReasoner:
             '  "product_name": "Product Name",\n'
             '  "suggested_title": "Concise Project Title",\n'
             '  "mission_summary": "1-2 sentence mission",\n'
-            '  "capabilities_required": ["capability1", "capability2"],\n'
+            '  "capabilities_required": ["github.commit", "test.run"],\n'
             '  "research_topics": ["topic 1", "topic 2"],\n'
-            '  "engineering_tasks": [{"title": "Task title", "role": "developer", "capabilities": ["github.commit"]}],\n'
+            '  "engineering_tasks": [{"title": "Task title", "role": "developer", "capabilities": ["github.commit", "code.write"]}],\n'
             '  "qa_requirements": ["test requirement 1"],\n'
             '  "security_boundaries": ["security constraint 1"],\n'
             '  "deployment_policy": "staging",\n'
             '  "risk_assessment": "low",\n'
             '  "strategy_rationale": "Explanation of architectural approach"\n'
-            "}"
+            "}\n"
+            "INSTRUCTIONS:\n"
+            "1. Output ONLY the JSON object. Do not include markdown fences, preambles, or conversational commentary.\n"
+            "2. Engineering tasks must use roles ('developer', 'qa', 'research', 'security') and safe capabilities ('github.commit', 'github.read', 'code.write', 'test.run', 'security.scan')."
         )
 
         user_prompt = (
@@ -241,25 +527,22 @@ class CTOReasoner:
                 scope={"product_id": product_id, "workspace_id": workspace_id},
             )
             choices = res.get("choices", [])
-            if choices and isinstance(choices, list):
-                raw_content = choices[0].get("message", {}).get("content", "")
+            if choices and isinstance(choices, list) and choices:
+                first_msg = choices[0].get("message", {})
+                raw_content = first_msg.get("content") or ""
                 parsed = self._parse_json_response(raw_content)
-                if parsed and isinstance(parsed, dict) and parsed.get("product_name"):
-                    logger.info("CTOReasoner successfully decomposed objective via OmniRoute (%s)", self.model)
-                    return CTODecompositionPlan(
-                        product_name=str(parsed.get("product_name", product_id)),
-                        suggested_title=str(parsed.get("suggested_title", request_text[:40])),
-                        mission_summary=str(parsed.get("mission_summary", request_text)),
-                        capabilities_required=tuple(str(c) for c in parsed.get("capabilities_required", ())),
-                        research_topics=tuple(str(r) for r in parsed.get("research_topics", ())),
-                        engineering_tasks=tuple(dict(t) for t in parsed.get("engineering_tasks", ()) if isinstance(t, dict)),
-                        qa_requirements=tuple(str(q) for q in parsed.get("qa_requirements", ())),
-                        security_boundaries=tuple(str(s) for s in parsed.get("security_boundaries", ())),
-                        deployment_policy=str(parsed.get("deployment_policy", "staging")),
-                        risk_assessment=str(parsed.get("risk_assessment", "standard")),
-                        strategy_rationale=str(parsed.get("strategy_rationale", "OmniRoute-derived architectural decomposition.")),
-                    )
-            logger.warning("OmniRoute returned non-JSON response; falling back to deterministic plan.")
+                if not parsed and first_msg.get("reasoning"):
+                    parsed = self._parse_json_response(str(first_msg.get("reasoning")))
+                if parsed and isinstance(parsed, dict):
+                    plan = self._validate_decomposition_plan(parsed, product_id, request_text)
+                    if plan:
+                        logger.info("CTOReasoner successfully decomposed objective via OmniRoute (%s)", self.model)
+                        return plan
+                    logger.warning("OmniRoute returned schema-nonconforming plan; falling back to deterministic plan.")
+                else:
+                    logger.warning("OmniRoute returned non-JSON response; falling back to deterministic plan.")
+            else:
+                logger.warning("OmniRoute response contained no choices; falling back to deterministic plan.")
         except PermissionError:
             raise
         except Exception as error:
