@@ -43,6 +43,15 @@ class Capability(StrEnum):
     NOTIFICATION_RULE_CONFIGURE = "notification.rule.configure"
     RESEARCH_TRIGGER = "research.trigger"
 
+    # Platform & Multi-Product / Multi-Tenant Abstractions
+    PRODUCT_READ = "product.read"
+    PRODUCT_CONFIGURE = "product.configure"
+    PRODUCT_MANAGE = "product.manage"
+    WORKSPACE_READ = "workspace.read"
+    WORKSPACE_CREATE = "workspace.create"
+    WORKFLOW_READ = "workflow.read"
+    WORKFLOW_EXECUTE = "workflow.execute"
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):
