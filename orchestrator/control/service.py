@@ -53,6 +53,7 @@ class ControlPlane:
         operator_service: Any = None,
         opportunity_repo: Any = None,
         cycle_repo: Any = None,
+        execution_manager: Any = None,
     ) -> None:
         self.product_repo = product_repo
         self.workspace_repo = workspace_repo
@@ -60,6 +61,7 @@ class ControlPlane:
         self.operator_service = operator_service
         self.opportunity_repo = opportunity_repo
         self.cycle_repo = cycle_repo
+        self.execution_manager = execution_manager
         if self.product_repo and not self.product_repo.get_product("trend_intelligence"):
             from orchestrator.products.trend_intelligence import TrendIntelligenceProduct
             self.product_repo.save_product(TrendIntelligenceProduct().to_product())
@@ -548,3 +550,38 @@ class ControlPlane:
         svc = self._get_skills_service()
         events = svc.acquisition_repo.list_events(limit=limit)
         return {"status": "succeeded", "acquisition_events": [{"event_id": e.event_id, "task_id": e.task_id, "agent_id": e.agent_id, "resource_type": e.resource_type, "resource_id": e.resource_id, "action": e.action, "result": e.result, "reason": e.reason, "timestamp": e.timestamp.isoformat(), "metadata": dict(e.metadata)} for e in events]}
+
+    def pause_objective(self, product_id: str, workspace_id: str = "default", actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_TRIGGER)
+        if not getattr(self, "execution_manager", None):
+            raise RuntimeError("AutonomousExecutionManager is not initialized on this control plane")
+        state = self.execution_manager.pause_objective(product_id, workspace_id, reason=f"Paused by {actor_id}")
+        return state.to_dict()
+
+    def resume_objective(self, product_id: str, workspace_id: str = "default", actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_TRIGGER)
+        if not getattr(self, "execution_manager", None):
+            raise RuntimeError("AutonomousExecutionManager is not initialized on this control plane")
+        state = self.execution_manager.resume_objective(product_id, workspace_id)
+        return state.to_dict()
+
+    def get_execution_state(self, product_id: str, workspace_id: str = "default", actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any] | None:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_READ)
+        if not getattr(self, "execution_manager", None):
+            return None
+        state = self.execution_manager.get_state(product_id, workspace_id)
+        return state.to_dict() if state else None
+
+    def list_product_measurements(self, product_id: str, workspace_id: str = "default", limit: int = 10, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> list[dict[str, Any]]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_READ)
+        if not getattr(self, "execution_manager", None):
+            return []
+        meas = self.execution_manager.execution_repo.list_measurements(product_id, workspace_id, limit=limit)
+        return [m.to_dict() for m in meas]
+
+    def list_improvement_findings(self, product_id: str, workspace_id: str = "default", limit: int = 10, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> list[dict[str, Any]]:
+        self._authorize(actor_id, actor_role, Capability.OPERATOR_READ)
+        if not getattr(self, "execution_manager", None):
+            return []
+        findings = self.execution_manager.execution_repo.list_findings(product_id, workspace_id, limit=limit)
+        return [f.to_dict() for f in findings]

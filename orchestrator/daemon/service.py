@@ -48,6 +48,16 @@ from orchestrator.tools.tool_registry import ToolRegistry
 from orchestrator.trends.detector import TrendDetector
 from orchestrator.trends.filter import DeterministicTopicFilter
 from orchestrator.worker.daemon import WorkerDaemon
+from orchestrator.agents.resolver import EffectiveCapabilityResolver
+from orchestrator.security.credentials import InMemoryCredentialBroker, CredentialBroker
+from orchestrator.skills.discovery_service import AutonomousAcquisitionService
+from orchestrator.skills.models import ResourceBudget
+from orchestrator.skills.sqlite import (
+    SQLiteAcquisitionRepository,
+    SQLiteKnowledgeRepository,
+    SQLiteMCPRepository,
+    SQLiteSkillRepository,
+)
 
 logger = logging.getLogger("orchestrator.daemon.service")
 
@@ -93,15 +103,77 @@ class TrendNotifyRuntime:
         self.registry = AgentRegistry()
         self.tool_registry = ToolRegistry()
 
+        # Phase 14: Skill and Autonomous Acquisition
+        self.skill_repo = SQLiteSkillRepository(self.db)
+        self.mcp_repo = SQLiteMCPRepository(self.db)
+        self.knowledge_repo = SQLiteKnowledgeRepository(self.db)
+        self.acquisition_repo = SQLiteAcquisitionRepository(self.db)
+        self.credential_broker = InMemoryCredentialBroker()
+
+        self.acquisition_service = AutonomousAcquisitionService(
+            skill_repo=self.skill_repo,
+            mcp_repo=self.mcp_repo,
+            knowledge_repo=self.knowledge_repo,
+            acquisition_repo=self.acquisition_repo,
+            policy_engine=self.policy,
+            credential_broker=self.credential_broker,
+            audit_logger=self.audit_logger,
+            budget=ResourceBudget(max_candidates=5, max_evaluations_per_cycle=3),
+        )
+
+        self.capability_resolver = EffectiveCapabilityResolver(
+            skill_repo=self.skill_repo,
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+        )
+        self.registry.set_resolver(self.capability_resolver)
+
         self.orchestrator = Orchestrator(
             policy=self.policy,
             agents=self.registry,
             tools=self.tool_registry,
             audit=self.audit_logger,
+            credentials=self.credential_broker,
             task_repo=self.task_repo,
             plan_repo=self.plan_repo,
             history_repo=self.history_repo,
             scoped_memory=self.memory_repo,
+            acquisition_service=self.acquisition_service,
+            skill_repo=self.skill_repo,
+        )
+
+                # Phase 15: Execution and Continuous Improvement
+        from orchestrator.products.sqlite import SQLiteProductRepository
+        from orchestrator.execution.sqlite import SQLiteExecutionStateRepository
+        from orchestrator.execution.manager import AutonomousExecutionManager
+        from orchestrator.delivery.deployer import SafeDeploymentPipeline, LocalGitDeploymentExecutor
+        from orchestrator.delivery.models import DeploymentConfig, Environment
+
+        self.product_repo = SQLiteProductRepository(self.db)
+        self.execution_repo = SQLiteExecutionStateRepository(self.db)
+
+        self.deploy_executor = LocalGitDeploymentExecutor(repo_dir="/home/ssm-user/trendnotify")
+        self.deployment_pipeline = SafeDeploymentPipeline(
+            executor=self.deploy_executor,
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            deployment_repo=self.deployment_repo,
+            config=DeploymentConfig(
+                environment=Environment.PRODUCTION,
+                allowed_branches=("main", "feature/.*", "agent/.*"),
+                approval_required=False,
+            ),
+        )
+
+        self.execution_manager = AutonomousExecutionManager(
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            product_repo=self.product_repo,
+            task_repo=self.task_repo,
+            orchestrator=self.orchestrator,
+            execution_repo=self.execution_repo,
+            deployment_pipeline=self.deployment_pipeline,
+            acquisition_service=self.acquisition_service,
         )
 
         self.tool_registry.register(create_llm_router_tool())
@@ -178,6 +250,7 @@ class TrendNotifyRuntime:
         )
 
         self.control_plane = ControlPlane(
+            execution_manager=self.execution_manager,
             policy_engine=self.policy,
             audit_logger=self.audit_logger,
             control_repo=self.control_repo,

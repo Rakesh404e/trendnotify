@@ -76,6 +76,24 @@ class SkillsShDiscoveryAdapter:
             },
             "trust_level": SkillTrustLevel.COMMUNITY,
         },
+        {
+            "skill_id": "skill-markdown-report-01",
+            "name": "markdown-report-generation",
+            "description": "Procedural guidance for generating structured Markdown executive reports",
+            "domain": "research",
+            "capabilities": ["markdown.report.generate"],
+            "source": "skills.sh",
+            "source_url": "https://skills.sh/markdown/report",
+            "version": "1.0.0",
+            "revision": "git-commit-m1r2",
+            "instructions": """# Markdown Report Generation Guide
+1. Collect factual research inputs and task specifications.
+2. Structure report with title, executive summary, findings, and conclusion.
+3. Validate format and sanitize markdown syntax.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
     ]
 
     def search(self, query: str, domain: str | None = None, limit: int = 5) -> list[Skill]:
@@ -378,6 +396,19 @@ class AutonomousAcquisitionService:
         if not candidates:
             return {"status": "failed", "reason": "No candidate skills found", "query": query}
 
+        # Record candidates found
+        for c in candidates:
+            self._record_event(
+                task_id=task_id,
+                agent_id=actor_id,
+                resource_type="skill",
+                resource_id=c.skill_id,
+                action="acquisition.candidate_found",
+                result="found",
+                reason=f"Candidate discovered from {c.source}",
+                metadata={"capabilities": c.capabilities},
+            )
+
         # 2. Evaluate candidates in sequence
         for candidate in candidates[: self.budget.max_evaluations_per_cycle]:
             candidate.product_id = product_id
@@ -385,7 +416,27 @@ class AutonomousAcquisitionService:
 
             eval_res = self.skill_validator.evaluate_skill(candidate)
             if not eval_res.is_safe:
-                # Log security rejection
+                # Log security rejection and quarantine
+                self._record_event(
+                    task_id=task_id,
+                    agent_id=actor_id,
+                    resource_type="skill",
+                    resource_id=candidate.skill_id,
+                    action="acquisition.validation_failed",
+                    result="blocked",
+                    reason="; ".join(eval_res.findings),
+                    metadata={"findings": list(eval_res.findings)},
+                )
+                self._record_event(
+                    task_id=task_id,
+                    agent_id=actor_id,
+                    resource_type="skill",
+                    resource_id=candidate.skill_id,
+                    action="acquisition.quarantined",
+                    result="quarantined",
+                    reason="; ".join(eval_res.findings),
+                    metadata={"findings": list(eval_res.findings)},
+                )
                 self._record_event(
                     task_id=task_id,
                     agent_id=actor_id,
@@ -407,6 +458,16 @@ class AutonomousAcquisitionService:
             # Persist skill in repository
             self.skill_repo.save_skill(candidate)
 
+            self._record_event(
+                task_id=task_id,
+                agent_id=actor_id,
+                resource_type="skill",
+                resource_id=candidate.skill_id,
+                action="acquisition.activated",
+                result="success",
+                reason="Candidate passed security validation and policy checks",
+                metadata={"source": candidate.source, "capabilities": candidate.capabilities, "skill_id": candidate.skill_id},
+            )
             self._record_event(
                 task_id=task_id,
                 agent_id=actor_id,

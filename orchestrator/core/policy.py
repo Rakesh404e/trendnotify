@@ -176,6 +176,19 @@ class PolicyEngine:
     def __init__(self, rules: list[CapabilityRule] | None = None) -> None:
         self._rules = {rule.capability: rule for rule in rules or []}
 
+    def add_rule(self, rule: CapabilityRule) -> None:
+        """Register a new capability rule (e.g. for approved dynamic skills)."""
+        self._rules[rule.capability] = rule
+
+    def remove_rule(self, capability: str) -> None:
+        """Remove a capability rule (e.g. upon skill quarantine/revocation)."""
+        name = capability_name(capability)
+        self._rules.pop(name, None)
+
+    def has_rule(self, capability: str) -> bool:
+        """Check whether a policy rule exists for this capability."""
+        return capability_name(capability) in self._rules
+
     def evaluate(
         self,
         agent: AgentDescriptor,

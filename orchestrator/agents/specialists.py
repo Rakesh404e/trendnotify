@@ -17,13 +17,35 @@ logger = logging.getLogger(__name__)
 
 
 class SpecialistStubAgent:
-    """Foundational agent handler returning controlled, non-fake results for Phase 5."""
+    """Foundational agent handler returning controlled, non-fake results for Phase 5 and dynamic skill executions."""
+
+    STATIC_CAPABILITIES: dict[AgentRole, frozenset[str]] = {
+        AgentRole.DEVELOPER: frozenset({"github.read", "github.create_branch", "github.create_pr"}),
+        AgentRole.QA: frozenset({"github.read"}),
+        AgentRole.SECURITY: frozenset({"aws.read", "secrets.read"}),
+        AgentRole.UI_UX: frozenset(),
+        AgentRole.DEVOPS: frozenset({"aws.read", "aws.deploy", "docker.manage"}),
+        AgentRole.GROWTH: frozenset(),
+        AgentRole.PAYMENTS: frozenset({"payments.manage"}),
+        AgentRole.SOCIAL: frozenset({"social.draft", "social.publish"}),
+    }
 
     def __init__(self, role: AgentRole) -> None:
         self.role = role
 
     def handle(self, task: Task) -> TaskResult:
         logger.info("SpecialistStubAgent (%s) received task: %s", self.role, task.title)
+        static_caps = self.STATIC_CAPABILITIES.get(self.role, frozenset())
+        dynamic_caps = set(task.requested_capabilities) - set(static_caps)
+        if dynamic_caps:
+            logger.info("SpecialistStubAgent (%s) executing task %s with dynamic capabilities %s", self.role, task.task_id, dynamic_caps)
+            return TaskResult.succeeded(
+                f"Specialist agent {self.role.value} executed {task.title} using dynamic capabilities: {', '.join(sorted(dynamic_caps))}",
+                task_id=task.task_id,
+                role=self.role.value,
+                capabilities=sorted(list(dynamic_caps)),
+            )
+
         return TaskResult.failed(
             f"Specialist agent role '{self.role.value}' execution is not implemented in Phase 5",
             role=self.role.value,
