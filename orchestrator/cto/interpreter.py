@@ -47,6 +47,9 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 class CTOInterpreter:
     """Interprets freeform human instructions into validated, bounded CTORequests."""
 
+    def __init__(self, reasoner: Any = None) -> None:
+        self.reasoner = reasoner
+
     def sanitize_input(self, raw_text: str) -> str:
         """Sanitizes text and redacts potential secret strings or prompt injections."""
         redacted = redact_text(raw_text)
@@ -133,6 +136,8 @@ class CTOInterpreter:
             allowed_areas.extend(["parsing", "validation", "extraction", "reports"])
         if "api" in lower or "performance" in lower:
             allowed_areas.extend(["endpoints", "latency", "caching", "monitoring"])
+        if "internship" in lower or "student" in lower:
+            allowed_areas.extend(["aggregation", "matching", "research", "quality"])
         if not allowed_areas:
             allowed_areas.extend(["core_features", "quality", "stability", "docs"])
 
@@ -154,6 +159,25 @@ class CTOInterpreter:
             if effective_mode == CTOOperatingMode.AUTONOMOUS:
                 effective_mode = CTOOperatingMode.SUPERVISED
 
+        # 4. If reasoner is configured, enrich the plan
+        constraints = ["least_privilege_enforced", "untrusted_input_sanitized", "evidence_based_review_required"]
+        resource_budgets: dict[str, Any] = {"max_cycles": 5, "max_tasks_per_cycle": 3, "max_concurrent_tasks": 3}
+
+        if self.reasoner and hasattr(self.reasoner, "reason_on_objective"):
+            try:
+                decomp = self.reasoner.reason_on_objective(sanitized, final_pid, workspace_id)
+                if decomp and decomp.capabilities_required:
+                    resource_budgets["capabilities_required"] = list(decomp.capabilities_required)
+                if decomp and decomp.research_topics:
+                    for topic in decomp.research_topics:
+                        short_topic = re.sub(r"[^a-zA-Z0-9_]+", "_", topic.lower()).strip("_")[:20]
+                        if short_topic and short_topic not in allowed_areas:
+                            allowed_areas.append(short_topic)
+                if decomp and decomp.product_name and not product_id:
+                    derived_name = decomp.product_name
+            except Exception as e:
+                logger.warning("Reasoner enrichment failed (%s); proceeding with baseline interpretation", e)
+
         return CTORequest(
             request_id=f"ctor-{uuid4().hex[:8]}",
             user_request=sanitized,
@@ -165,9 +189,9 @@ class CTOInterpreter:
             success_criteria=criteria,
             allowed_areas=tuple(allowed_areas),
             excluded_areas=MANDATORY_EXCLUDED_AREAS,
-            constraints=("least_privilege_enforced", "untrusted_input_sanitized", "evidence_based_review_required"),
+            constraints=tuple(constraints),
             risk_limits={"max_cost_usd": 15.0, "require_approval_for_high_risk": True},
-            resource_budgets={"max_cycles": 5, "max_tasks_per_cycle": 3, "max_concurrent_tasks": 3},
+            resource_budgets=resource_budgets,
             deployment_policy=deployment_policy,
             operating_mode=effective_mode,
         )

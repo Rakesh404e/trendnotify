@@ -10,14 +10,17 @@ from orchestrator.cto.models import (
     CTORequest,
     CTOResponse,
 )
+from orchestrator.cto.reasoner import CTODecompositionPlan, CTOReasoner
 
 __all__ = [
     "ApprovalRequestView",
     "ClarificationRequest",
     "CTOCommandLine",
+    "CTODecompositionPlan",
     "CTOExecutor",
     "CTOInterpreter",
     "CTOOperatingMode",
+    "CTOReasoner",
     "CTORequest",
     "CTOResponse",
 ]

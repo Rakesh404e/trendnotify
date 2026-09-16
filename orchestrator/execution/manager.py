@@ -37,7 +37,7 @@ from orchestrator.products.base import Product, ProductStatus
 from orchestrator.products.objective import ProductObjective
 from orchestrator.security.audit import AuditLogger
 from orchestrator.security.capabilities import Capability
-from orchestrator.skills.models import CapabilityGap
+
 
 logger = logging.getLogger(__name__)
 
@@ -321,22 +321,29 @@ class AutonomousExecutionManager:
                         task_id=task.task_id,
                         metadata={"product_id": product_id, "capabilities": list(task.requested_capabilities)},
                     )
-                    gap = CapabilityGap.create(
-                        missing_capabilities=task.requested_capabilities,
-                        task_id=task.task_id,
-                        product_id=product_id,
-                        workspace_id=workspace_id,
-                    )
                     try:
-                        acq_res = self.acquisition_service.acquire_for_gap(gap)
+                        # Use the correct AutonomousAcquisitionService API
+                        self.acquisition_service.identify_capability_gaps(
+                            task_id=task.task_id,
+                            role=task.role.value if task.role else "developer",
+                            requested_capabilities=list(task.requested_capabilities),
+                            description=task.title or "Autonomous task capability requirement",
+                        )
+                        acq_res = self.acquisition_service.acquire_skill(
+                            query=" ".join(sorted(task.requested_capabilities)),
+                            task_id=task.task_id,
+                            actor_id=actor_id,
+                            product_id=product_id,
+                            workspace_id=workspace_id,
+                        )
                         self.audit_logger.record(
                             actor_id=actor_id,
                             action="skill.acquisition.completed",
-                            result="succeeded" if acq_res.success else "failed",
+                            result=acq_res.get("status", "unknown"),
                             task_id=task.task_id,
-                            metadata={"product_id": product_id, "skills_activated": acq_res.skills_activated},
+                            metadata={"product_id": product_id, "acquisition_status": acq_res.get("status")},
                         )
-                        # Dynamic refresh
+                        # Dynamic refresh — invalidate capability resolver cache
                         if hasattr(self.orchestrator.agents, "_resolver") and self.orchestrator.agents._resolver:
                             self.orchestrator.agents._resolver.invalidate_cache()
                     except Exception as acq_err:

@@ -12,7 +12,7 @@ from typing import Any
 
 from orchestrator.agents.registry import AgentRegistry
 from orchestrator.agents.research import create_research_agent
-from orchestrator.agents.specialists import register_foundation_specialists
+from orchestrator.agents.specialists import register_engineering_agents, register_foundation_specialists
 from orchestrator.config import load_configuration
 from orchestrator.control.service import ControlPlane
 from orchestrator.core.orchestrator import Orchestrator
@@ -183,6 +183,7 @@ class TrendNotifyRuntime:
         )
         self.registry.register(research_desc, self.research_agent)
         register_foundation_specialists(self.registry, self.tool_registry)
+        register_engineering_agents(self.registry, self.orchestrator, "/home/ssm-user/trendnotify")
 
         self.worker = WorkerDaemon(
             self.orchestrator,
@@ -263,6 +264,24 @@ class TrendNotifyRuntime:
             scheduler=self.scheduler,
             delivery_loop=self.delivery_loop,
             orchestrator=self.orchestrator,
+        )
+
+        from orchestrator.cto.executor import CTOExecutor
+        from orchestrator.cto.interpreter import CTOInterpreter
+        from orchestrator.cto.reasoner import CTOReasoner
+
+        self.cto_reasoner = CTOReasoner(
+            coordinator=self.orchestrator,
+            policy_engine=self.policy,
+        )
+        self.cto_executor = CTOExecutor(
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            product_repo=self.product_repo,
+            execution_manager=self.execution_manager,
+            execution_repo=self.execution_repo,
+            reasoner=self.cto_reasoner,
+            interpreter=CTOInterpreter(reasoner=self.cto_reasoner),
         )
 
     def _worker_thread_main(self) -> None:

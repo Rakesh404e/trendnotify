@@ -194,6 +194,25 @@ All CTO objectives, execution states, decisions, and failure records are persist
 
 ---
 
+## EC2-Native Autonomous Operation & OmniRoute Reasoning
+
+TrendNotify operates independently on EC2 as a 24/7 background systemd daemon (`trendnotify.service`), completely decoupled from development environments (Antigravity, Codex, local laptops).
+
+### 1. OmniRoute Gateway Integration
+- **LLM Reasoning Engine**: High-level objectives are analyzed and decomposed via the local OmniRoute gateway (`http://127.0.0.1:20128/v1/chat/completions`).
+- **Secret Isolation**: OmniRoute credentials and provider tokens are managed via `OmniRouteCredentialBroker` and scoped opaque `SecretReference`s. No API keys are stored in source files, printed in task logs, or exposed to agents.
+- **Resilient Fallback**: If OmniRoute is temporarily unreachable or throttled, `CTOReasoner` automatically falls back to bounded, deterministic architectural decomposition to prevent execution halts or infinite loops.
+
+### 2. Autonomous Closed-Loop Skill Acquisition
+- When the CTO or Planner decomposes an objective requiring capabilities not currently present in `AgentRegistry` (e.g., specialized report generation, custom domain parsers), a `CapabilityGap` is detected.
+- `AutonomousAcquisitionService` dynamically searches trusted repositories (`skills.sh`, GitHub, official documentation), performs multi-stage security validation (`SkillSecurityValidator`), registers validated skills in SQLite, and dynamically refreshes `EffectiveCapabilityResolver` without requiring a daemon restart.
+
+### 3. Specialist Agent Execution & Review Gate
+- Real specialist agents (`DeveloperAgent`, `QAAgent`, `SecurityAgent`, `ResearchAgent`) execute tasks in isolated workspaces.
+- All high-risk actions (production deployments, destructive operations) remain strictly gated by `PolicyEngine` and require human approval even in `AUTONOMOUS` mode.
+
+---
+
 ## Running Tests
 
 Run the complete platform and product test suite:

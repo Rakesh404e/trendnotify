@@ -27,9 +27,24 @@ from orchestrator.persistence.sqlite import (
     SQLiteScopedMemoryRepository,
     SQLiteTaskRepository,
 )
+from orchestrator.agents.registry import AgentRegistry
+from orchestrator.agents.research import create_research_agent
+from orchestrator.agents.resolver import EffectiveCapabilityResolver
+from orchestrator.agents.specialists import register_engineering_agents, register_foundation_specialists
+from orchestrator.cto.reasoner import CTOReasoner
 from orchestrator.products.sqlite import SQLiteProductRepository
 from orchestrator.security.capabilities import Capability
-from orchestrator.skills.sqlite import SQLiteSkillRepository
+from orchestrator.security.credentials import InMemoryCredentialBroker
+from orchestrator.skills.discovery_service import AutonomousAcquisitionService
+from orchestrator.skills.models import ResourceBudget
+from orchestrator.skills.sqlite import (
+    SQLiteAcquisitionRepository,
+    SQLiteKnowledgeRepository,
+    SQLiteMCPRepository,
+    SQLiteSkillRepository,
+)
+from orchestrator.tools.llm_router import create_llm_router_tool
+from orchestrator.tools.tool_registry import ToolRegistry
 
 
 def build_default_cto_executor(
@@ -47,9 +62,13 @@ def build_default_cto_executor(
     history_repo = SQLiteExecutionHistoryRepository(db)
     memory_repo = SQLiteScopedMemoryRepository(db)
     skill_repo = SQLiteSkillRepository(db)
+    mcp_repo = SQLiteMCPRepository(db)
+    knowledge_repo = SQLiteKnowledgeRepository(db)
+    acquisition_repo = SQLiteAcquisitionRepository(db)
     audit_logger = SQLiteAuditLogger(db)
     execution_repo = SQLiteExecutionStateRepository(db)
     deployment_repo = SQLiteDeploymentRepository(db)
+    credential_broker = InMemoryCredentialBroker()
 
     rules = [
         CapabilityRule(capability="operator.trigger", allowed_roles=frozenset({"admin", "operator", "orchestrator"})),
@@ -71,15 +90,46 @@ def build_default_cto_executor(
     ]
     policy_engine = PolicyEngine(rules)
 
+    registry = AgentRegistry()
+    tool_registry = ToolRegistry()
+    tool_registry.register(create_llm_router_tool())
+
+    acquisition_service = AutonomousAcquisitionService(
+        skill_repo=skill_repo,
+        mcp_repo=mcp_repo,
+        knowledge_repo=knowledge_repo,
+        acquisition_repo=acquisition_repo,
+        policy_engine=policy_engine,
+        credential_broker=credential_broker,
+        audit_logger=audit_logger,
+        budget=ResourceBudget(max_candidates=5, max_evaluations_per_cycle=3),
+    )
+
+    capability_resolver = EffectiveCapabilityResolver(
+        skill_repo=skill_repo,
+        policy_engine=policy_engine,
+        audit_logger=audit_logger,
+    )
+    registry.set_resolver(capability_resolver)
+
     orchestrator = Orchestrator(
         policy=policy_engine,
+        agents=registry,
+        tools=tool_registry,
         audit=audit_logger,
+        credentials=credential_broker,
         task_repo=task_repo,
         plan_repo=plan_repo,
         history_repo=history_repo,
         scoped_memory=memory_repo,
+        acquisition_service=acquisition_service,
         skill_repo=skill_repo,
     )
+
+    research_desc, research_agent = create_research_agent(orchestrator, agent_id="researcher-cto")
+    registry.register(research_desc, research_agent)
+    register_engineering_agents(registry, orchestrator, resolved_repo)
+    register_foundation_specialists(registry, tool_registry)
 
     deployment_executor = LocalGitDeploymentExecutor(repo_dir=resolved_repo)
     deployment_pipeline = SafeDeploymentPipeline(
@@ -102,6 +152,12 @@ def build_default_cto_executor(
         orchestrator=orchestrator,
         execution_repo=execution_repo,
         deployment_pipeline=deployment_pipeline,
+        acquisition_service=acquisition_service,
+    )
+
+    reasoner = CTOReasoner(
+        coordinator=orchestrator,
+        policy_engine=policy_engine,
     )
 
     return CTOExecutor(
@@ -110,7 +166,8 @@ def build_default_cto_executor(
         product_repo=product_repo,
         execution_manager=execution_manager,
         execution_repo=execution_repo,
-        interpreter=CTOInterpreter(),
+        reasoner=reasoner,
+        interpreter=CTOInterpreter(reasoner=reasoner),
     )
 
 
