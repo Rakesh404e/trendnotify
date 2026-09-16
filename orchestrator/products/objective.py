@@ -29,6 +29,36 @@ class ProductObjective:
         object.__setattr__(self, "risk_limits", MappingProxyType(dict(self.risk_limits)))
         object.__setattr__(self, "resource_budgets", MappingProxyType(dict(self.resource_budgets)))
 
+    @property
+    def title(self) -> str:
+        """Alias returning product_id or truncated mission."""
+        return self.product_id or self.mission[:30]
+
+    @property
+    def constraints(self) -> tuple[str, ...]:
+        """Convenience alias for operating_constraints."""
+        return self.operating_constraints
+
+    @property
+    def budget(self) -> Any:
+        """Convenience property exposing execution budget."""
+        from orchestrator.execution.models import ExecutionBudget
+        if isinstance(self.resource_budgets, ExecutionBudget):
+            return self.resource_budgets
+        return ExecutionBudget(
+            max_tasks_per_cycle=int(self.resource_budgets.get("max_tasks_per_cycle", 3)),
+            max_concurrent_tasks=int(self.resource_budgets.get("max_concurrent_tasks", 3)),
+        )
+
+    @property
+    def operating_mode(self) -> Any:
+        """Convenience property exposing operating mode."""
+        from orchestrator.execution.models import AutonomousMode
+        mode_val = self.risk_limits.get("operating_mode", "supervised")
+        if isinstance(mode_val, AutonomousMode):
+            return mode_val
+        return AutonomousMode(str(mode_val))
+
     def is_area_allowed(self, area: str) -> bool:
         norm = area.strip().lower()
         for exc in self.excluded_areas:
