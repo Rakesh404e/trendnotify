@@ -80,6 +80,12 @@ class WorkerDaemon:
                 continue
 
             try:
+                if hasattr(self.orchestrator, "queue"):
+                    tasks_dict = getattr(self.orchestrator, "_tasks", {})
+                    if task.task_id not in tasks_dict:
+                        self.orchestrator._tasks[task.task_id] = task
+                        self.orchestrator.queue.enqueue(task)
+
                 dispatched = self.orchestrator.dispatch_next() if hasattr(self.orchestrator, "dispatch_next") else None
                 return dispatched
             finally:

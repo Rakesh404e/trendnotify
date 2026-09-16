@@ -23,6 +23,9 @@ class TaskStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    WAITING_FOR_CAPABILITY = "waiting_for_capability"
+    WAITING_FOR_AUTHORIZATION = "waiting_for_authorization"
+    BLOCKED = "blocked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,4 +159,8 @@ class TaskResult:
 
     @classmethod
     def cancelled(cls, summary: str = "Task was cancelled", **output: object) -> "TaskResult":
+        return cls(False, summary, output)
+
+    @classmethod
+    def waiting(cls, summary: str = "Task is waiting", **output: object) -> "TaskResult":
         return cls(False, summary, output)

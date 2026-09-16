@@ -48,6 +48,16 @@ from orchestrator.tools.tool_registry import ToolRegistry
 from orchestrator.trends.detector import TrendDetector
 from orchestrator.trends.filter import DeterministicTopicFilter
 from orchestrator.worker.daemon import WorkerDaemon
+from orchestrator.agents.resolver import EffectiveCapabilityResolver
+from orchestrator.security.credentials import InMemoryCredentialBroker, CredentialBroker
+from orchestrator.skills.discovery_service import AutonomousAcquisitionService
+from orchestrator.skills.models import ResourceBudget
+from orchestrator.skills.sqlite import (
+    SQLiteAcquisitionRepository,
+    SQLiteKnowledgeRepository,
+    SQLiteMCPRepository,
+    SQLiteSkillRepository,
+)
 
 logger = logging.getLogger("orchestrator.daemon.service")
 
@@ -93,15 +103,43 @@ class TrendNotifyRuntime:
         self.registry = AgentRegistry()
         self.tool_registry = ToolRegistry()
 
+        # Phase 14: Skill and Autonomous Acquisition
+        self.skill_repo = SQLiteSkillRepository(self.db)
+        self.mcp_repo = SQLiteMCPRepository(self.db)
+        self.knowledge_repo = SQLiteKnowledgeRepository(self.db)
+        self.acquisition_repo = SQLiteAcquisitionRepository(self.db)
+        self.credential_broker = InMemoryCredentialBroker()
+
+        self.acquisition_service = AutonomousAcquisitionService(
+            skill_repo=self.skill_repo,
+            mcp_repo=self.mcp_repo,
+            knowledge_repo=self.knowledge_repo,
+            acquisition_repo=self.acquisition_repo,
+            policy_engine=self.policy,
+            credential_broker=self.credential_broker,
+            audit_logger=self.audit_logger,
+            budget=ResourceBudget(max_candidates=5, max_evaluations_per_cycle=3),
+        )
+
+        self.capability_resolver = EffectiveCapabilityResolver(
+            skill_repo=self.skill_repo,
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+        )
+        self.registry.set_resolver(self.capability_resolver)
+
         self.orchestrator = Orchestrator(
             policy=self.policy,
             agents=self.registry,
             tools=self.tool_registry,
             audit=self.audit_logger,
+            credentials=self.credential_broker,
             task_repo=self.task_repo,
             plan_repo=self.plan_repo,
             history_repo=self.history_repo,
             scoped_memory=self.memory_repo,
+            acquisition_service=self.acquisition_service,
+            skill_repo=self.skill_repo,
         )
 
         self.tool_registry.register(create_llm_router_tool())

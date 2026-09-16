@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import logging
+from dataclasses import replace
 from datetime import datetime
-from typing import Mapping
+import logging
+from typing import Any, Mapping
+from uuid import uuid4
 
-from orchestrator.agents.registry import AgentRegistry
+from orchestrator.agents.registry import AgentRegistry, RegisteredAgent
+from orchestrator.agents.resolver import EffectiveCapabilityResolver
 from orchestrator.events.event_bus import Event, InMemoryEventBus
 from orchestrator.memory.memory import InMemoryMemoryStore, MemoryRecord
 from orchestrator.memory.scoped import (
@@ -23,6 +26,7 @@ from orchestrator.persistence.interfaces import (
 )
 from orchestrator.scheduler.scheduler import InMemoryTaskQueue
 from orchestrator.security.audit import AuditLogger, InMemoryAuditLogger
+from orchestrator.security.capabilities import Capability
 from orchestrator.security.credentials import (
     CredentialBroker,
     CredentialGrant,
@@ -30,10 +34,11 @@ from orchestrator.security.credentials import (
     InMemoryCredentialBroker,
 )
 from orchestrator.security.redaction import redact_value
+from orchestrator.skills.models import CapabilityGap
 from orchestrator.tools.tool_registry import ToolDefinition, ToolRegistry
 
 from .agent import AgentDescriptor, AgentHandler, AgentRole, AgentStatus
-from .policy import ApprovalStore, InMemoryApprovalStore, PolicyEngine
+from .policy import ApprovalStore, CapabilityRule, InMemoryApprovalStore, PolicyEngine
 from .task import Task, TaskResult, TaskStatus
 
 logger = logging.getLogger(__name__)
@@ -62,6 +67,8 @@ class Orchestrator:
         plan_repo: PlanRepository | None = None,
         history_repo: ExecutionHistoryRepository | None = None,
         scoped_memory: ScopedMemoryRepository | None = None,
+        acquisition_service: Any | None = None,
+        skill_repo: Any | None = None,
     ) -> None:
         self.policy = policy
         self.agents = agents or AgentRegistry()
@@ -77,6 +84,60 @@ class Orchestrator:
         self.plan_repo = plan_repo
         self.history_repo = history_repo
         self.scoped_memory = scoped_memory
+
+        self.acquisition_service = acquisition_service
+        self.skill_repo = skill_repo
+
+        # Initialize EffectiveCapabilityResolver if not already attached to agents
+        if getattr(self.agents, "_resolver", None) is None:
+            effective_skill_repo = self.skill_repo
+            if effective_skill_repo is None and self.task_repo and hasattr(self.task_repo, "db"):
+                try:
+                    from orchestrator.skills.sqlite import SQLiteSkillRepository
+                    effective_skill_repo = SQLiteSkillRepository(self.task_repo.db)
+                    self.skill_repo = effective_skill_repo
+                except Exception:
+                    pass
+
+            if effective_skill_repo is not None:
+                self.resolver = EffectiveCapabilityResolver(
+                    skill_repo=effective_skill_repo,
+                    policy_engine=self.policy,
+                    audit_logger=self.audit,
+                )
+                self.agents.set_resolver(self.resolver)
+            else:
+                self.resolver = None
+        else:
+            self.resolver = getattr(self.agents, "_resolver", None)
+
+        # Auto-initialize acquisition service if db is available
+        if self.acquisition_service is None and self.task_repo and hasattr(self.task_repo, "db"):
+            try:
+                from orchestrator.skills.discovery_service import AutonomousAcquisitionService
+                from orchestrator.skills.sqlite import (
+                    SQLiteAcquisitionRepository,
+                    SQLiteKnowledgeRepository,
+                    SQLiteMCPRepository,
+                    SQLiteSkillRepository,
+                )
+                db = self.task_repo.db
+                sk_repo = self.skill_repo or SQLiteSkillRepository(db)
+                self.skill_repo = sk_repo
+                mcp_repo = SQLiteMCPRepository(db)
+                kn_repo = SQLiteKnowledgeRepository(db)
+                acq_repo = SQLiteAcquisitionRepository(db)
+                self.acquisition_service = AutonomousAcquisitionService(
+                    skill_repo=sk_repo,
+                    mcp_repo=mcp_repo,
+                    knowledge_repo=kn_repo,
+                    acquisition_repo=acq_repo,
+                    policy_engine=self.policy,
+                    credential_broker=self.credentials,
+                    audit_logger=self.audit,
+                )
+            except Exception:
+                pass
 
         self._tasks: dict[str, Task] = {}
 
@@ -159,6 +220,32 @@ class Orchestrator:
         self._publish("plan.cancelled", {"plan_id": plan_id, "reason": reason, "cancelled_count": len(cancelled)})
         return cancelled
 
+    def resume_task(self, task_id: str) -> Task:
+        """Safely resumes a waiting or blocked task into the QUEUED state."""
+        task = self.get_task(task_id)
+        if task is None:
+            raise KeyError(f"task not found: {task_id}")
+        if task.status not in (TaskStatus.WAITING_FOR_CAPABILITY, TaskStatus.WAITING_FOR_AUTHORIZATION, TaskStatus.BLOCKED):
+            raise ValueError(f"task {task_id} is not in a waiting/blocked status (current: {task.status.value})")
+
+        resumed = task.transition(TaskStatus.QUEUED, error=None)
+        self._tasks[resumed.task_id] = resumed
+        self.queue.enqueue(resumed)
+        self._record_task_status(resumed)
+        if self.task_repo:
+            self.task_repo.save_task(resumed)
+
+        self._audit(
+            actor_id="orchestrator",
+            action="task.resumed",
+            result="resumed",
+            task_id=task_id,
+            metadata={"previous_status": task.status.value},
+        )
+        self._publish("task.resumed", {"task_id": task_id})
+        logger.info("Task %s resumed into QUEUED state", task_id)
+        return resumed
+
     def recover_state(self) -> tuple[Task, ...]:
         """Recover unfinished tasks after restart and re-enqueue them safely."""
         if not self.task_repo:
@@ -168,7 +255,6 @@ class Orchestrator:
         recovered: list[Task] = []
 
         for task in unfinished:
-            # If task was interrupted while RUNNING, reset to QUEUED or RETRYING
             if task.status == TaskStatus.RUNNING:
                 if task.can_retry():
                     recovered_task = task.transition(TaskStatus.RETRYING, retry_count=task.retry_count + 1)
@@ -246,7 +332,6 @@ class Orchestrator:
         """Search memory with scope-based authorization checks and audit logging."""
         actor = self.agents.get(actor_id).descriptor
 
-        # Verify access authorization
         if scope == MemoryScope.AGENT and scope_id != actor.agent_id and actor.role != AgentRole.ORCHESTRATOR:
             self._audit(
                 actor_id=actor_id,
@@ -266,7 +351,6 @@ class Orchestrator:
             scope_id=scope_id,
         )
 
-        # Filter out any items the agent cannot access
         authorized_items = tuple(item for item in results if can_access_memory(actor, item))
 
         self._audit(
@@ -287,7 +371,7 @@ class Orchestrator:
         expires_at: datetime | None = None,
         task_id: str | None = None,
     ) -> str:
-        agent = self.agents.get(agent_id).descriptor
+        agent = self._get_agent_descriptor_for_auth(agent_id, context)
         try:
             decision = self.policy.require(agent, capability, scope=context)
         except PermissionError:
@@ -413,16 +497,268 @@ class Orchestrator:
         return result
 
     def dispatch_next(self) -> Task | None:
+        """Pulls the next queued task and dispatches it, invoking autonomous acquisition if needed."""
         task = self.queue.dequeue()
         if task is None:
             return None
 
-        registered = self.agents.select(task.requested_capabilities, role=task.role)
-        if registered is None:
-            self.queue.enqueue(task)
-            self._publish("task.waiting_for_agent", {"task_id": task.task_id})
-            return task
+        # 1. Attempt agent selection with effective capabilities
+        registered = self.agents.select(
+            task.requested_capabilities,
+            role=task.role,
+            product_id=task.product_id,
+            workspace_id=task.workspace_id,
+        )
 
+        # 2. If no agent matched:
+        if registered is None:
+            if not task.requested_capabilities or self.acquisition_service is None:
+                # No capabilities requested or no acquisition service configured; task waits for compatible agent
+                self.queue.enqueue(task)
+                self._publish("task.waiting_for_agent", {"task_id": task.task_id})
+                return task
+
+            # Capabilities are missing: invoke Closed-Loop Autonomous Acquisition Hook
+            return self._handle_capability_gap_and_acquire(task)
+
+        # 3. Agent found: execute task
+        return self._execute_task_with_agent(task, registered)
+
+    def _handle_capability_gap_and_acquire(self, task: Task) -> Task:
+        """Identifies missing capabilities, queries AutonomousAcquisitionService, refreshes, and retries."""
+        # 1. Bounded retry limit check
+        attempts = int(task.payload.get("_acquisition_attempts", 0)) if task.payload else 0
+        max_attempts = 2
+
+        if attempts >= max_attempts:
+            blocked_task = task.transition(
+                TaskStatus.WAITING_FOR_CAPABILITY,
+                error=f"Exceeded max acquisition attempts ({max_attempts}) for capabilities: {sorted(task.requested_capabilities)}",
+            )
+            self._tasks[blocked_task.task_id] = blocked_task
+            self._record_task_status(blocked_task)
+            if self.task_repo:
+                self.task_repo.save_task(blocked_task)
+
+            self._audit(
+                actor_id="orchestrator",
+                action="acquisition.failed",
+                result="failed",
+                task_id=task.task_id,
+                metadata={
+                    "reason": "max_attempts_exceeded",
+                    "capabilities": sorted(task.requested_capabilities),
+                    "product_id": task.product_id,
+                    "workspace_id": task.workspace_id,
+                },
+            )
+            self._publish(
+                "task.waiting_for_capability",
+                {
+                    "task_id": task.task_id,
+                    "reason": "max_attempts_exceeded",
+                    "capabilities": sorted(task.requested_capabilities),
+                },
+            )
+            return blocked_task
+
+        # 2. Identify missing capabilities and persist CapabilityGap
+        missing_caps = sorted(list(task.requested_capabilities))
+        gap_id = f"gap-{uuid4().hex[:8]}"
+        gap = CapabilityGap(
+            gap_id=gap_id,
+            task_id=task.task_id,
+            role=task.role.value if task.role else "general",
+            missing_capabilities=tuple(missing_caps),
+            description=task.title,
+        )
+
+        if self.acquisition_service and hasattr(self.acquisition_service, "acquisition_repo"):
+            if hasattr(self.acquisition_service.acquisition_repo, "save_gap"):
+                self.acquisition_service.acquisition_repo.save_gap(gap)
+
+        self._audit(
+            actor_id="orchestrator",
+            action="capability_gap.detected",
+            result="detected",
+            task_id=task.task_id,
+            metadata={
+                "gap_id": gap_id,
+                "missing_capabilities": missing_caps,
+                "role": task.role.value if task.role else "general",
+                "product_id": task.product_id,
+                "workspace_id": task.workspace_id,
+            },
+        )
+
+        # 3. PolicyEngine authorization check: orchestrator must be permitted to discover & register skills
+        orchestrator_desc = AgentDescriptor(
+            agent_id="orchestrator-acquirer",
+            role=AgentRole.ORCHESTRATOR,
+            capabilities=frozenset({Capability.SKILL_DISCOVER, Capability.SKILL_REGISTER}),
+        )
+        try:
+            self.policy.require(orchestrator_desc, Capability.SKILL_DISCOVER)
+            self.policy.require(orchestrator_desc, Capability.SKILL_REGISTER)
+        except PermissionError as pe:
+            denied_task = task.transition(TaskStatus.BLOCKED, error=f"Policy denied skill acquisition: {pe}")
+            self._tasks[denied_task.task_id] = denied_task
+            self._record_task_status(denied_task)
+            if self.task_repo:
+                self.task_repo.save_task(denied_task)
+
+            self._audit(
+                actor_id="orchestrator",
+                action="acquisition.denied",
+                result="denied",
+                task_id=task.task_id,
+                metadata={"reason": str(pe)},
+            )
+            return denied_task
+
+        if not self.acquisition_service:
+            no_svc_task = task.transition(
+                TaskStatus.WAITING_FOR_CAPABILITY,
+                error="AutonomousAcquisitionService is not configured",
+            )
+            self._tasks[no_svc_task.task_id] = no_svc_task
+            self._record_task_status(no_svc_task)
+            if self.task_repo:
+                self.task_repo.save_task(no_svc_task)
+            return no_svc_task
+
+        # 4. Audit acquisition started
+        self._audit(
+            actor_id="orchestrator",
+            action="acquisition.started",
+            result="started",
+            task_id=task.task_id,
+            metadata={
+                "missing_capabilities": missing_caps,
+                "product_id": task.product_id,
+                "workspace_id": task.workspace_id,
+            },
+        )
+
+        # 5. Execute acquisition for missing capabilities
+        acquired_any = False
+        requires_cred = False
+        cred_message = ""
+
+        for cap in missing_caps:
+            acq_res = self.acquisition_service.acquire_skill(
+                query=cap,
+                task_id=task.task_id,
+                actor_id="orchestrator-acquirer",
+                product_id=task.product_id,
+                workspace_id=task.workspace_id,
+            )
+            if acq_res.get("status") == "succeeded":
+                acquired_any = True
+                self._ensure_capability_policy_rule(cap, task.role)
+            elif acq_res.get("status") == "pending_authorization":
+                requires_cred = True
+                cred_message = acq_res.get("message", f"Capability '{cap}' requires credential authorization")
+            else:
+                mcp_res = self.acquisition_service.acquire_mcp(
+                    query=cap,
+                    task_id=task.task_id,
+                    actor_id="orchestrator-acquirer",
+                    product_id=task.product_id,
+                    workspace_id=task.workspace_id,
+                )
+                if mcp_res.get("status") == "succeeded":
+                    acquired_any = True
+                    self._ensure_capability_policy_rule(cap, task.role)
+                elif mcp_res.get("status") == "pending_authorization":
+                    requires_cred = True
+                    cred_message = mcp_res.get("message", f"MCP server for '{cap}' requires credential authorization")
+
+        # Increment attempt counter
+        new_payload = dict(task.payload)
+        new_payload["_acquisition_attempts"] = attempts + 1
+        task_with_attempts = replace(task, payload=new_payload)
+
+        # 6. Dynamic Capability Refresh & Retry Dispatch
+        if acquired_any:
+            if self.resolver:
+                self.resolver.invalidate_cache()
+            elif hasattr(self.agents, "_resolver") and self.agents._resolver:
+                self.agents._resolver.invalidate_cache()
+
+            self._audit(
+                actor_id="orchestrator",
+                action="capability.refresh",
+                result="refreshed",
+                task_id=task.task_id,
+                metadata={
+                    "product_id": task.product_id,
+                    "workspace_id": task.workspace_id,
+                },
+            )
+            self._audit(
+                actor_id="orchestrator",
+                action="task.dispatch.retry",
+                result="retrying",
+                task_id=task.task_id,
+                metadata={"capabilities": sorted(task.requested_capabilities)},
+            )
+
+            # Retry agent selection
+            retry_agent = self.agents.select(
+                task.requested_capabilities,
+                role=task.role,
+                product_id=task.product_id,
+                workspace_id=task.workspace_id,
+            )
+            if retry_agent is not None:
+                return self._execute_task_with_agent(task_with_attempts, retry_agent)
+
+        # 7. Safe fallback: Credential required
+        if requires_cred:
+            waiting_task = task_with_attempts.transition(
+                TaskStatus.WAITING_FOR_AUTHORIZATION,
+                error=cred_message,
+            )
+            self._tasks[waiting_task.task_id] = waiting_task
+            self._record_task_status(waiting_task)
+            if self.task_repo:
+                self.task_repo.save_task(waiting_task)
+
+            self._audit(
+                actor_id="orchestrator",
+                action="task.waiting_for_authorization",
+                result="waiting",
+                task_id=task.task_id,
+                metadata={"reason": cred_message},
+            )
+            return waiting_task
+
+        # 8. Safe fallback: Capability could not be acquired or validated
+        failed_task = task_with_attempts.transition(
+            TaskStatus.WAITING_FOR_CAPABILITY,
+            error=f"No approved skill/MCP available for capabilities: {missing_caps}",
+        )
+        self._tasks[failed_task.task_id] = failed_task
+        self._record_task_status(failed_task)
+        if self.task_repo:
+            self.task_repo.save_task(failed_task)
+
+        self._audit(
+            actor_id="orchestrator",
+            action="task.waiting_for_capability",
+            result="waiting",
+            task_id=task.task_id,
+            metadata={"missing_capabilities": missing_caps},
+        )
+        self._publish(
+            "task.waiting_for_capability",
+            {"task_id": task.task_id, "missing_capabilities": missing_caps},
+        )
+        return failed_task
+
+    def _execute_task_with_agent(self, task: Task, registered: RegisteredAgent) -> Task:
+        """Executes a dispatched task with the selected agent handler."""
         running = task.transition(
             TaskStatus.RUNNING, assigned_agent_id=registered.descriptor.agent_id
         )
@@ -551,6 +887,22 @@ class Orchestrator:
                 logger.info("task failed: %s", failed.task_id)
                 return failed
 
+    def _ensure_capability_policy_rule(self, capability: str, role: AgentRole | None = None) -> None:
+        """Ensure policy engine allows execution of this dynamically acquired capability."""
+        if hasattr(self.policy, "has_rule") and not self.policy.has_rule(capability):
+            allowed = {
+                AgentRole.DEVELOPER.value,
+                AgentRole.RESEARCH.value,
+                AgentRole.QA.value,
+                AgentRole.SECURITY.value,
+                AgentRole.ORCHESTRATOR.value,
+                AgentRole.OPERATOR.value,
+                AgentRole.ADMIN.value,
+            }
+            if role:
+                allowed.add(role.value if isinstance(role, AgentRole) else str(role))
+            self.policy.add_rule(CapabilityRule(capability=capability, allowed_roles=frozenset(allowed)))
+
     def dispatch_all(self, max_steps: int = 100) -> list[Task]:
         processed: list[Task] = []
         steps = 0
@@ -580,6 +932,15 @@ class Orchestrator:
             )
         )
 
+    def _get_agent_descriptor_for_auth(
+        self, agent_id: str, scope: Mapping[str, object] | None = None
+    ) -> AgentDescriptor:
+        if hasattr(self.agents, "get_effective_descriptor"):
+            p_id = str(scope.get("product_id")) if scope and "product_id" in scope else None
+            w_id = str(scope.get("workspace_id")) if scope and "workspace_id" in scope else None
+            return self.agents.get_effective_descriptor(agent_id, product_id=p_id, workspace_id=w_id)
+        return self.agents.get(agent_id).descriptor
+
     def _authorize(
         self,
         agent_id: str,
@@ -589,7 +950,7 @@ class Orchestrator:
         scope: Mapping[str, object] | None = None,
         task_id: str | None = None,
     ) -> None:
-        agent = self.agents.get(agent_id).descriptor
+        agent = self._get_agent_descriptor_for_auth(agent_id, scope)
         try:
             decision = self.policy.require(agent, capability, scope=scope)
         except PermissionError:
