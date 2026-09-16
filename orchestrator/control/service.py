@@ -417,3 +417,134 @@ class ControlPlane:
             from orchestrator.telemetry.observability import OperatorObservabilityService
             self.observability_service = OperatorObservabilityService(self.task_repo.db)
         return self.observability_service.get_deployment_status()
+
+    # Phase 14: Skill + MCP + Knowledge Acquisition Methods
+    def _get_skills_service(self) -> Any:
+        if not getattr(self, "_acquisition_service", None):
+            from orchestrator.skills.discovery_service import AutonomousAcquisitionService
+            from orchestrator.skills.sqlite import (
+                SQLiteSkillRepository,
+                SQLiteMCPRepository,
+                SQLiteKnowledgeRepository,
+                SQLiteAcquisitionRepository,
+            )
+            db = self.task_repo.db
+            self._skill_repo = SQLiteSkillRepository(db)
+            self._mcp_repo = SQLiteMCPRepository(db)
+            self._knowledge_repo = SQLiteKnowledgeRepository(db)
+            self._acquisition_repo = SQLiteAcquisitionRepository(db)
+            self._acquisition_service = AutonomousAcquisitionService(
+                skill_repo=self._skill_repo,
+                mcp_repo=self._mcp_repo,
+                knowledge_repo=self._knowledge_repo,
+                acquisition_repo=self._acquisition_repo,
+                policy_engine=self.policy_engine,
+                credential_broker=getattr(self, "credential_broker", None),
+                audit_logger=self.audit_logger,
+            )
+        return self._acquisition_service
+
+    def list_skills(self, domain: str | None = None, status: str | None = None, limit: int = 20, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.SKILL_READ)
+        svc = self._get_skills_service()
+        items = svc.skill_repo.list_skills(domain=domain, status=status, limit=limit, product_id=product_id)
+        return {"status": "succeeded", "skills": [s.to_dict() for s in items]}
+
+    def search_skills(self, query: str, limit: int = 10, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.SKILL_READ)
+        svc = self._get_skills_service()
+        items = svc.skill_repo.search_skills(query=query, limit=limit, product_id=product_id)
+        return {"status": "succeeded", "skills": [s.to_dict() for s in items]}
+
+    def get_skill(self, skill_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.SKILL_READ)
+        svc = self._get_skills_service()
+        item = svc.skill_repo.get_skill(skill_id)
+        if not item:
+            return {"status": "not_found", "message": f"Skill {skill_id} not found"}
+        return {"status": "succeeded", "skill": item.to_dict()}
+
+    def discover_skill(self, query: str, domain: str | None = None, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.SKILL_DISCOVER)
+        svc = self._get_skills_service()
+        return svc.acquire_skill(query, domain=domain, actor_id=actor_id, product_id=product_id)
+
+    def quarantine_skill(self, skill_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.SKILL_MANAGE)
+        from orchestrator.skills.models import LifecycleStatus
+        svc = self._get_skills_service()
+        ok = svc.skill_repo.update_status(skill_id, LifecycleStatus.QUARANTINED)
+        return {"status": "succeeded" if ok else "failed", "skill_id": skill_id, "lifecycle_status": "quarantined"}
+
+    def deactivate_skill(self, skill_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.SKILL_MANAGE)
+        from orchestrator.skills.models import LifecycleStatus
+        svc = self._get_skills_service()
+        ok = svc.skill_repo.update_status(skill_id, LifecycleStatus.DEACTIVATED)
+        return {"status": "succeeded" if ok else "failed", "skill_id": skill_id, "lifecycle_status": "deactivated"}
+
+    def list_mcps(self, activation_state: str | None = None, limit: int = 20, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.MCP_READ)
+        svc = self._get_skills_service()
+        items = svc.mcp_repo.list_mcps(activation_state=activation_state, limit=limit, product_id=product_id)
+        return {"status": "succeeded", "mcps": [m.to_dict() for m in items]}
+
+    def search_mcps(self, query: str, limit: int = 10, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.MCP_READ)
+        svc = self._get_skills_service()
+        items = svc.mcp_repo.search_mcps(query=query, limit=limit, product_id=product_id)
+        return {"status": "succeeded", "mcps": [m.to_dict() for m in items]}
+
+    def get_mcp(self, mcp_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.MCP_READ)
+        svc = self._get_skills_service()
+        item = svc.mcp_repo.get_mcp(mcp_id)
+        if not item:
+            return {"status": "not_found", "message": f"MCP {mcp_id} not found"}
+        return {"status": "succeeded", "mcp": item.to_dict()}
+
+    def discover_mcp(self, query: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.MCP_DISCOVER)
+        svc = self._get_skills_service()
+        return svc.acquire_mcp(query, actor_id=actor_id, product_id=product_id)
+
+    def quarantine_mcp(self, mcp_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.MCP_MANAGE)
+        svc = self._get_skills_service()
+        ok = svc.mcp_repo.update_state(mcp_id, "quarantined")
+        return {"status": "succeeded" if ok else "failed", "mcp_id": mcp_id, "activation_state": "quarantined"}
+
+    def deactivate_mcp(self, mcp_id: str, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.MCP_MANAGE)
+        svc = self._get_skills_service()
+        ok = svc.mcp_repo.update_state(mcp_id, "inactive")
+        return {"status": "succeeded" if ok else "failed", "mcp_id": mcp_id, "activation_state": "inactive"}
+
+    def list_knowledge(self, limit: int = 20, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN, product_id: str | None = None) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.KNOWLEDGE_READ)
+        svc = self._get_skills_service()
+        items = svc.knowledge_repo.list_knowledge(limit=limit, product_id=product_id)
+        return {"status": "succeeded", "knowledge_items": [k.to_dict() for k in items]}
+
+    def search_knowledge(self, query: str, limit: int = 10, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.KNOWLEDGE_READ)
+        svc = self._get_skills_service()
+        items = svc.knowledge_repo.search_knowledge(query=query, limit=limit)
+        return {"status": "succeeded", "knowledge_items": [k.to_dict() for k in items]}
+
+    def discover_knowledge(self, query: str, limit: int = 3, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.KNOWLEDGE_DISCOVER)
+        svc = self._get_skills_service()
+        return svc.acquire_knowledge(query, limit=limit, actor_id=actor_id)
+
+    def list_capability_gaps(self, status: str | None = None, limit: int = 20, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.TASK_READ)
+        svc = self._get_skills_service()
+        items = svc.acquisition_repo.list_gaps(status=status, limit=limit)
+        return {"status": "succeeded", "capability_gaps": [{"gap_id": g.gap_id, "task_id": g.task_id, "role": g.role, "missing": list(g.missing_capabilities), "description": g.description, "status": g.status} for g in items]}
+
+    def list_acquisition_history(self, limit: int = 25, actor_id: str = "cli-admin", actor_role: str | AgentRole = AgentRole.ADMIN) -> dict[str, Any]:
+        self._authorize(actor_id, actor_role, Capability.RUNTIME_READ)
+        svc = self._get_skills_service()
+        events = svc.acquisition_repo.list_events(limit=limit)
+        return {"status": "succeeded", "acquisition_events": [{"event_id": e.event_id, "task_id": e.task_id, "agent_id": e.agent_id, "resource_type": e.resource_type, "resource_id": e.resource_id, "action": e.action, "result": e.result, "reason": e.reason, "timestamp": e.timestamp.isoformat(), "metadata": dict(e.metadata)} for e in events]}

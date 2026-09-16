@@ -156,6 +156,32 @@ def main() -> None:
     p_op_stat.add_argument("--product", default=None, help="Filter by product ID")
 
     
+        # Phase 14: Skill + MCP + Knowledge Acquisition Commands
+    p_sk = subparsers.add_parser("skills", help="Manage and inspect procedural skills")
+    p_sk.add_argument("action", choices=["list", "search", "get", "status", "quarantine", "deactivate", "discover"], default="list", nargs="?")
+    p_sk.add_argument("target", nargs="?", default=None, help="Skill ID or search query")
+    p_sk.add_argument("--domain", default=None, help="Filter by domain")
+    p_sk.add_argument("--product", default=None, help="Filter by product ID")
+    p_sk.add_argument("--limit", type=int, default=20, help="Max results")
+
+    p_mcp = subparsers.add_parser("mcp", help="Manage and inspect MCP servers and manifests")
+    p_mcp.add_argument("action", choices=["list", "search", "get", "status", "quarantine", "deactivate", "discover"], default="list", nargs="?")
+    p_mcp.add_argument("target", nargs="?", default=None, help="MCP ID or search query")
+    p_mcp.add_argument("--product", default=None, help="Filter by product ID")
+    p_mcp.add_argument("--limit", type=int, default=20, help="Max results")
+
+    p_kn = subparsers.add_parser("knowledge", help="Search and inspect authoritative knowledge items")
+    p_kn.add_argument("action", choices=["list", "search", "discover"], default="list", nargs="?")
+    p_kn.add_argument("query", nargs="?", default=None, help="Search query")
+    p_kn.add_argument("--limit", type=int, default=20, help="Max results")
+
+    p_gaps = subparsers.add_parser("capability-gaps", help="Display identified capability gaps across tasks")
+    p_gaps.add_argument("--status", default=None, help="Filter by gap status")
+    p_gaps.add_argument("--limit", type=int, default=20, help="Max results")
+
+    p_acq = subparsers.add_parser("acquisition-history", help="Display audit trace of discovery, validation, and activation events")
+    p_acq.add_argument("--limit", type=int, default=25, help="Max results")
+
     # Observability Commands
     subparsers.add_parser("agent-status", help="Display active agents, busy/idle status, current tasks, and recent actions")
     subparsers.add_parser("active-tasks", help="Display in-flight tasks, queue depth, and pending dependency blockers")
@@ -218,6 +244,54 @@ def main() -> None:
             result = cp.trigger_operator_cycle(args.product_id, args.workspace, args.actor, role)
         elif args.command == "operator-status":
             result = cp.get_operator_status(args.actor, role, product_id=args.product)
+        elif args.command == "skills":
+            if args.action == "list":
+                result = cp.list_skills(domain=args.domain, limit=args.limit, actor_id=args.actor, actor_role=role, product_id=args.product)
+            elif args.action == "search":
+                result = cp.search_skills(query=args.target or "", limit=args.limit, actor_id=args.actor, actor_role=role, product_id=args.product)
+            elif args.action in ("get", "status"):
+                result = cp.get_skill(skill_id=args.target or "", actor_id=args.actor, actor_role=role)
+            elif args.action == "discover":
+                result = cp.discover_skill(query=args.target or "", domain=args.domain, actor_id=args.actor, actor_role=role, product_id=args.product)
+            elif args.action == "quarantine":
+                result = cp.quarantine_skill(skill_id=args.target or "", actor_id=args.actor, actor_role=role)
+            elif args.action == "deactivate":
+                result = cp.deactivate_skill(skill_id=args.target or "", actor_id=args.actor, actor_role=role)
+            else:
+                result = {"status": "failed", "message": f"Unknown action: {args.action}"}
+
+        elif args.command == "mcp":
+            if args.action == "list":
+                result = cp.list_mcps(limit=args.limit, actor_id=args.actor, actor_role=role, product_id=args.product)
+            elif args.action == "search":
+                result = cp.search_mcps(query=args.target or "", limit=args.limit, actor_id=args.actor, actor_role=role, product_id=args.product)
+            elif args.action in ("get", "status"):
+                result = cp.get_mcp(mcp_id=args.target or "", actor_id=args.actor, actor_role=role)
+            elif args.action == "discover":
+                result = cp.discover_mcp(query=args.target or "", actor_id=args.actor, actor_role=role, product_id=args.product)
+            elif args.action == "quarantine":
+                result = cp.quarantine_mcp(mcp_id=args.target or "", actor_id=args.actor, actor_role=role)
+            elif args.action == "deactivate":
+                result = cp.deactivate_mcp(mcp_id=args.target or "", actor_id=args.actor, actor_role=role)
+            else:
+                result = {"status": "failed", "message": f"Unknown action: {args.action}"}
+
+        elif args.command == "knowledge":
+            if args.action == "list":
+                result = cp.list_knowledge(limit=args.limit, actor_id=args.actor, actor_role=role)
+            elif args.action == "search":
+                result = cp.search_knowledge(query=args.query or "", limit=args.limit, actor_id=args.actor, actor_role=role)
+            elif args.action == "discover":
+                result = cp.discover_knowledge(query=args.query or "", limit=args.limit, actor_id=args.actor, actor_role=role)
+            else:
+                result = {"status": "failed", "message": f"Unknown action: {args.action}"}
+
+        elif args.command == "capability-gaps":
+            result = cp.list_capability_gaps(status=args.status, limit=args.limit, actor_id=args.actor, actor_role=role)
+
+        elif args.command == "acquisition-history":
+            result = cp.list_acquisition_history(limit=args.limit, actor_id=args.actor, actor_role=role)
+
         elif args.command == "agent-status":
             result = cp.get_agent_status(args.actor, role)
         elif args.command == "active-tasks":

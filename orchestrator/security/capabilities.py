@@ -58,6 +58,20 @@ class Capability(StrEnum):
     OPPORTUNITY_READ = "opportunity.read"
     OPPORTUNITY_MANAGE = "opportunity.manage"
 
+    # Phase 14: Autonomous Skill + MCP + Knowledge Acquisition
+    SKILL_READ = "skill.read"
+    SKILL_DISCOVER = "skill.discover"
+    SKILL_REGISTER = "skill.register"
+    SKILL_MANAGE = "skill.manage"
+    MCP_READ = "mcp.read"
+    MCP_DISCOVER = "mcp.discover"
+    MCP_REGISTER = "mcp.register"
+    MCP_MANAGE = "mcp.manage"
+    KNOWLEDGE_READ = "knowledge.read"
+    KNOWLEDGE_DISCOVER = "knowledge.discover"
+    KNOWLEDGE_MANAGE = "knowledge.manage"
+
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):
