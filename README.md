@@ -87,3 +87,57 @@ Run the complete platform and product test suite:
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+
+---
+
+## Phase 15: Autonomous Execution & Continuous Improvement
+
+TrendNotify is a **general-purpose autonomous AI platform**. It does not assume trend detection or any single SaaS domain. It can take any product objective and autonomously drive its entire lifecycle:
+
+```
+PRODUCT OBJECTIVE -> OBSERVE -> RESEARCH -> ANALYZE -> IDENTIFY OPPORTUNITIES ->
+PRIORITIZE -> CHECK CAPABILITY GAPS -> ACQUIRE SKILLS IF NEEDED (PHASE 14.1) ->
+PLAN -> EXECUTE (DEVELOPER) -> QA -> SECURITY -> REVIEW -> DEPLOYMENT GATE ->
+DEPLOY -> VERIFY -> MEASURE -> LEARN -> UPDATE PRODUCT STATE -> NEXT IMPROVEMENT
+```
+
+### 1. ProductObjective
+Defines the mission, success criteria, allowed improvement areas, excluded areas, operating constraints, risk limits, resource budgets, and deployment policies.
+- Example: `"Maintain documentation quality and correctness"` with constraints and budgets.
+- Does NOT grant unlimited authority; strictly bounded by policy.
+
+### 2. AutonomousExecutionManager
+Coordinates long-running product objectives across the 18-stage lifecycle:
+- Accepts `ProductObjective` and maintains persistent `ExecutionState` in SQLite.
+- Triggers observations and untrusted-data sanitized research.
+- Scores and deduplicates opportunities (`Prioritizer` with formula-based ranking).
+- Detects capability gaps and invokes closed-loop skill acquisition (`AutonomousAcquisitionService`).
+- Dispatches tasks to `DeveloperAgent`, `QAAgent`, and `SecurityAgent`.
+- Enforces evidence-based review and gated deployment pipelines (`SafeDeploymentPipeline`).
+- Executes post-deployment health verification, records product measurements, and generates continuous improvement findings.
+
+### 3. Operating Modes
+- `MANUAL`: Autonomous loop requires human approval for each individual task.
+- `SUPERVISED`: Autonomous research and planning; automatically pauses before deployment for explicit human sign-off.
+- `AUTONOMOUS`: Executes bounded low/medium-risk work end-to-end automatically. High-risk actions remain policy-gated.
+
+### 4. Budgets & Guardrails
+- `max_tasks_per_cycle`: Bounds task generation per cycle (default: 3).
+- `max_concurrent_tasks`: Concurrency limits with backlog backoff.
+- `DuplicateDetector`: Windowed deduplication preventing repetitive redundant work.
+- `FailedStrategyRecord`: Prevents repeating known-failed strategies across cycles.
+
+### 5. ProductMeasurement & Continuous Improvement
+- Generic `ProductMeasurement` records task success rate, test pass rate, deployment health, and runtime health without assuming a specific product domain. Explicitly records `measurement_unavailable` if data cannot be retrieved.
+- `ContinuousImprovementEngine` produces structured `ImprovementFinding` items.
+- Repeatedly successful procedures ($\\ge 2$ successes) are promoted to internal, versioned `KnowledgeItem`s with trust level `INTERNAL`.
+- Failed approaches are blacklisted into `FailedStrategyRecord`s to prevent cyclic regression.
+
+### 6. Human Control Plane
+Authoritative control commands exposed via `ControlPlane`:
+- `pause-objective`: Pauses autonomous execution for a product.
+- `resume-objective`: Resumes execution from persistent state.
+- `get-execution-state`: Inspects current phase, active opportunities, completed work, and metrics.
+- `list-measurements`: Inspects historical product performance metrics.
+- `list-findings`: Inspects continuous improvement insights and learned procedures.

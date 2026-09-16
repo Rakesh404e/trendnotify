@@ -49,6 +49,8 @@ class AutonomousResearcher:
                 "confidence": 0.75,
                 "impact": 0.70,
                 "untrusted_data": False,
+                "provenance": {"source": "operational_telemetry", "type": "official_documentation_or_telemetry", "trust": "internal"},
+                "source": "operational_telemetry",
             })
 
         # Address recent errors if present
@@ -62,6 +64,8 @@ class AutonomousResearcher:
                 "confidence": 0.90,
                 "impact": 0.85,
                 "untrusted_data": False,
+                "provenance": {"source": "error_signature", "type": "internal_logs", "trust": "internal"},
+                "source": "error_log",
             })
 
         return tuple(findings)

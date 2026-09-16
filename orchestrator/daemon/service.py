@@ -142,6 +142,40 @@ class TrendNotifyRuntime:
             skill_repo=self.skill_repo,
         )
 
+                # Phase 15: Execution and Continuous Improvement
+        from orchestrator.products.sqlite import SQLiteProductRepository
+        from orchestrator.execution.sqlite import SQLiteExecutionStateRepository
+        from orchestrator.execution.manager import AutonomousExecutionManager
+        from orchestrator.delivery.deployer import SafeDeploymentPipeline, LocalGitDeploymentExecutor
+        from orchestrator.delivery.models import DeploymentConfig, Environment
+
+        self.product_repo = SQLiteProductRepository(self.db)
+        self.execution_repo = SQLiteExecutionStateRepository(self.db)
+
+        self.deploy_executor = LocalGitDeploymentExecutor(repo_dir="/home/ssm-user/trendnotify")
+        self.deployment_pipeline = SafeDeploymentPipeline(
+            executor=self.deploy_executor,
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            deployment_repo=self.deployment_repo,
+            config=DeploymentConfig(
+                environment=Environment.PRODUCTION,
+                allowed_branches=("main", "feature/.*", "agent/.*"),
+                approval_required=False,
+            ),
+        )
+
+        self.execution_manager = AutonomousExecutionManager(
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            product_repo=self.product_repo,
+            task_repo=self.task_repo,
+            orchestrator=self.orchestrator,
+            execution_repo=self.execution_repo,
+            deployment_pipeline=self.deployment_pipeline,
+            acquisition_service=self.acquisition_service,
+        )
+
         self.tool_registry.register(create_llm_router_tool())
         research_desc, self.research_agent = create_research_agent(
             self.orchestrator,
@@ -216,6 +250,7 @@ class TrendNotifyRuntime:
         )
 
         self.control_plane = ControlPlane(
+            execution_manager=self.execution_manager,
             policy_engine=self.policy,
             audit_logger=self.audit_logger,
             control_repo=self.control_repo,
