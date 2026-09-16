@@ -1,29 +1,51 @@
 """Persistence layer for durable state, memory, execution history, and audit."""
 
 from .interfaces import (
+    DeploymentRepository,
     ExecutionHistoryRepository,
+    IngestionRepository,
+    NotificationRepository,
+    OperationalMetricsRepository,
     PlanRepository,
     ScopedMemoryRepository,
     TaskRepository,
+    TrendSignalRepository,
 )
 from .sqlite import (
     SQLiteAuditLogger,
     SQLiteDatabase,
+    SQLiteDeploymentRepository,
     SQLiteExecutionHistoryRepository,
+    SQLiteIngestionRepository,
+    SQLiteMemoryRepository,
+    SQLiteNotificationRepository,
+    SQLiteOperationalMetricsRepository,
     SQLitePlanRepository,
     SQLiteScopedMemoryRepository,
     SQLiteTaskRepository,
+    SQLiteTrendSignalRepository,
 )
 
 __all__ = [
+    "DeploymentRepository",
     "ExecutionHistoryRepository",
+    "IngestionRepository",
+    "NotificationRepository",
+    "OperationalMetricsRepository",
     "PlanRepository",
     "SQLiteAuditLogger",
     "SQLiteDatabase",
+    "SQLiteDeploymentRepository",
     "SQLiteExecutionHistoryRepository",
+    "SQLiteIngestionRepository",
+    "SQLiteMemoryRepository",
+    "SQLiteNotificationRepository",
+    "SQLiteOperationalMetricsRepository",
     "SQLitePlanRepository",
     "SQLiteScopedMemoryRepository",
     "SQLiteTaskRepository",
+    "SQLiteTrendSignalRepository",
     "ScopedMemoryRepository",
     "TaskRepository",
+    "TrendSignalRepository",
 ]

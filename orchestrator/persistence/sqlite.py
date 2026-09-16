@@ -18,6 +18,7 @@ from orchestrator.persistence.interfaces import (
     ExecutionHistoryRepository,
     IngestionRepository,
     NotificationRepository,
+    OperationalMetricsRepository,
     PlanRepository,
     ScopedMemoryRepository,
     TaskRepository,
@@ -186,6 +187,16 @@ CREATE INDEX IF NOT EXISTS idx_ingested_items_url ON ingested_items(url);
 CREATE INDEX IF NOT EXISTS idx_trend_signals_topic ON trend_signals(topic);
 CREATE INDEX IF NOT EXISTS idx_notifications_status ON notification_history(status);
 CREATE INDEX IF NOT EXISTS idx_notifications_channel ON notification_history(channel);
+
+CREATE TABLE IF NOT EXISTS operational_metrics (
+    id TEXT PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    status TEXT NOT NULL,
+    health_json TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_operational_metrics_created_at ON operational_metrics(created_at);
+
 """
 
 
@@ -1035,3 +1046,62 @@ class SQLiteNotificationRepository:
             error=row["error"],
             timestamp=_parse_dt(row["created_at"]) or datetime.now(UTC),
         )
+
+
+class SQLiteOperationalMetricsRepository:
+    def __init__(self, db: SQLiteDatabase) -> None:
+        from uuid import uuid4
+        self.db = db
+        self._uuid4 = uuid4
+
+    def save_snapshot(self, health: Any) -> None:
+        health_dict = health.to_dict() if hasattr(health, "to_dict") else dict(health)
+        health_json = json.dumps(health_dict)
+        snapshot_id = f"snap-{self._uuid4().hex[:12]}"
+        timestamp = str(health_dict.get("started_at") or datetime.now(UTC).isoformat())
+        status = str(health_dict.get("status") or "unknown")
+        self.db._conn.execute(
+            """
+            INSERT INTO operational_metrics (id, timestamp, status, health_json)
+            VALUES (?, ?, ?, ?)
+            """,
+            (snapshot_id, timestamp, status, health_json),
+        )
+        self.db._conn.commit()
+
+    def get_latest_snapshot(self) -> dict[str, Any] | None:
+        row = self.db._conn.execute(
+            """
+            SELECT id, timestamp, status, health_json, created_at
+            FROM operational_metrics
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if not row:
+            return None
+        data = json.loads(row["health_json"])
+        data["snapshot_id"] = row["id"]
+        data["recorded_at"] = row["created_at"]
+        return data
+
+    def list_snapshots(self, *, limit: int = 10) -> tuple[dict[str, Any], ...]:
+        rows = self.db._conn.execute(
+            """
+            SELECT id, timestamp, status, health_json, created_at
+            FROM operational_metrics
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        snapshots = []
+        for r in rows:
+            item = json.loads(r["health_json"])
+            item["snapshot_id"] = r["id"]
+            item["recorded_at"] = r["created_at"]
+            snapshots.append(item)
+        return tuple(snapshots)
+
+
+SQLiteMemoryRepository = SQLiteScopedMemoryRepository

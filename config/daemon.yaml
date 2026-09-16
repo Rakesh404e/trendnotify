@@ -1,0 +1,21 @@
+{
+  "daemon": {
+    "worker_poll_interval": 1.0,
+    "scheduler_tick_seconds": 2.0,
+    "adaptive_polling": {
+      "enabled": true,
+      "min_interval_seconds": 30,
+      "max_interval_seconds": 3600,
+      "backoff_multiplier": 1.5,
+      "recovery_multiplier": 0.8
+    },
+    "health_check_interval_seconds": 30,
+    "log_file": "/home/ssm-user/trendnotify/logs/runtime.log",
+    "db_path": "/home/ssm-user/trendnotify/data/trendnotify.db",
+    "operational_alerts": {
+      "enabled": true,
+      "cooldown_seconds": 1800,
+      "failure_threshold": 5
+    }
+  }
+}

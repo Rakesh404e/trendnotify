@@ -57,9 +57,9 @@ class WorkerDaemon:
 
     def step(self) -> Task | None:
         """Single polling and execution step with atomic lock acquisition."""
-        repo = getattr(self.orchestrator, "tasks", None)
+        repo = getattr(self.orchestrator, "task_repo", None) or getattr(self.orchestrator, "tasks", None)
         if not repo:
-            return self.orchestrator.dispatch_next()
+            return self.orchestrator.dispatch_next() if hasattr(self.orchestrator, "dispatch_next") else None
 
         unfinished = repo.get_unfinished_tasks()
         for task in unfinished:
@@ -80,7 +80,7 @@ class WorkerDaemon:
                 continue
 
             try:
-                dispatched = self.orchestrator.dispatch_next()
+                dispatched = self.orchestrator.dispatch_next() if hasattr(self.orchestrator, "dispatch_next") else None
                 return dispatched
             finally:
                 repo.release_task_lock(task.task_id, self.worker_id)
@@ -96,3 +96,19 @@ class WorkerDaemon:
                 break
             steps += 1
         return steps
+
+    def run_continuous(self, stop_event: Any = None, idle_sleep: float | None = None) -> None:
+        """Continuously polls and executes tasks until stopped."""
+        self.start()
+        sleep_sec = idle_sleep if idle_sleep is not None else self.poll_interval
+        while self._running and not self._shutdown_requested:
+            if stop_event is not None and stop_event.is_set():
+                break
+            try:
+                task = self.step()
+                if task is None:
+                    time.sleep(sleep_sec)
+            except Exception as err:
+                logger.error("WorkerDaemon %s step error: %s", self.worker_id, err)
+                time.sleep(sleep_sec)
+        self._running = False
