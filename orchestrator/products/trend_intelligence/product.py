@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
-
 from orchestrator.products.base import Product, ProductDescriptor, ProductStatus
+from orchestrator.products.objective import ProductObjective
 from orchestrator.security.capabilities import Capability
+
+TREND_INTELLIGENCE_OBJECTIVE = ProductObjective(
+    mission="Continuously monitor and filter external signals to deliver high-quality, actionable intelligence alerts without noise.",
+    success_criteria=("Low false-positive rate", "Explainable signal scores", "Zero secret leakage"),
+    allowed_improvement_areas=("ingestion_sources", "topic_filtering", "relevance_scoring", "notification_delivery", "noise_reduction", "general_improvements"),
+    excluded_areas=("direct_database_mutation", "social_media_posting", "payment_processing"),
+    operating_constraints=("cooldown_respected", "untrusted_content_sanitized", "rate_limits_enforced"),
+)
 
 TREND_INTELLIGENCE_DESCRIPTOR = ProductDescriptor(
     product_id="trend_intelligence",
@@ -15,40 +22,39 @@ TREND_INTELLIGENCE_DESCRIPTOR = ProductDescriptor(
     allowed_capabilities=frozenset({
         Capability.INGESTION_TRIGGER,
         Capability.TREND_READ,
+        Capability.TOPIC_FILTER_CONFIGURE,
         Capability.NOTIFICATION_READ,
         Capability.NOTIFICATION_SEND,
-        Capability.TOPIC_FILTER_CONFIGURE,
         Capability.NOTIFICATION_RULE_CONFIGURE,
-        Capability.RESEARCH_TRIGGER,
         Capability.SOURCE_CONFIGURE,
         Capability.SOURCE_PAUSE,
         Capability.SOURCE_RESUME,
+        Capability.RESEARCH_TRIGGER,
     }),
     default_config={
         "min_score": 1.5,
         "notification_threshold": 2.0,
         "cooldown_seconds": 1800,
     },
+    objective=TREND_INTELLIGENCE_OBJECTIVE,
 )
 
 
 class TrendIntelligenceProduct:
-    """Encapsulates the Trend Intelligence product module."""
+    """Trend Intelligence product module instance."""
 
-    descriptor = TREND_INTELLIGENCE_DESCRIPTOR
+    def __init__(self, descriptor: ProductDescriptor = TREND_INTELLIGENCE_DESCRIPTOR) -> None:
+        self.descriptor = descriptor
 
-    def __init__(self, config: Mapping[str, Any] | None = None) -> None:
-        self.config = dict(config or self.descriptor.default_config)
-        self.status = ProductStatus.ACTIVE
-
-    def to_product(self) -> Product:
+    def to_product(self, status: ProductStatus = ProductStatus.ACTIVE) -> Product:
         return Product(
             product_id=self.descriptor.product_id,
             name=self.descriptor.name,
             description=self.descriptor.description,
             version=self.descriptor.version,
-            status=self.status,
+            status=status,
             capabilities=self.descriptor.allowed_capabilities,
-            configuration=self.config,
+            configuration=self.descriptor.default_config,
             workspaces=("default",),
+            objective=self.descriptor.objective,
         )

@@ -1,0 +1,71 @@
+"""Autonomous Skill + MCP + Knowledge Acquisition module for TrendNotify."""
+
+from .discovery_service import (
+    AutonomousAcquisitionService,
+    GitHubDiscoveryAdapter,
+    OfficialDocumentationAdapter,
+    SkillsShDiscoveryAdapter,
+)
+from .models import (
+    AcquisitionEvent,
+    CapabilityGap,
+    InstallationStatus,
+    KnowledgeItem,
+    KnowledgeSourceType,
+    LifecycleStatus,
+    MCPCapabilityManifest,
+    MCPServer,
+    MCPTrustLevel,
+    ResourceBudget,
+    RiskLevel,
+    SecurityStatus,
+    Skill,
+    SkillSourceType,
+    SkillTrustLevel,
+)
+from .security_validator import (
+    MCPEvaluationResult,
+    MCPSecurityValidator,
+    SecurityEvaluationResult,
+    SecurityViolationError,
+    SkillSecurityValidator,
+    SSRFValidator,
+)
+from .sqlite import (
+    SQLiteAcquisitionRepository,
+    SQLiteKnowledgeRepository,
+    SQLiteMCPRepository,
+    SQLiteSkillRepository,
+)
+
+__all__ = [
+    "Skill",
+    "SkillTrustLevel",
+    "SecurityStatus",
+    "InstallationStatus",
+    "LifecycleStatus",
+    "SkillSourceType",
+    "MCPServer",
+    "MCPCapabilityManifest",
+    "MCPTrustLevel",
+    "RiskLevel",
+    "KnowledgeItem",
+    "KnowledgeSourceType",
+    "CapabilityGap",
+    "AcquisitionEvent",
+    "ResourceBudget",
+    "SkillSecurityValidator",
+    "MCPSecurityValidator",
+    "SSRFValidator",
+    "SecurityEvaluationResult",
+    "MCPEvaluationResult",
+    "SecurityViolationError",
+    "AutonomousAcquisitionService",
+    "SkillsShDiscoveryAdapter",
+    "GitHubDiscoveryAdapter",
+    "OfficialDocumentationAdapter",
+    "SQLiteSkillRepository",
+    "SQLiteMCPRepository",
+    "SQLiteKnowledgeRepository",
+    "SQLiteAcquisitionRepository",
+]

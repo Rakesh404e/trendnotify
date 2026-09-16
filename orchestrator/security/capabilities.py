@@ -52,6 +52,26 @@ class Capability(StrEnum):
     WORKFLOW_READ = "workflow.read"
     WORKFLOW_EXECUTE = "workflow.execute"
 
+    # Phase 13: Autonomous Product Operator
+    OPERATOR_READ = "operator.read"
+    OPERATOR_TRIGGER = "operator.trigger"
+    OPPORTUNITY_READ = "opportunity.read"
+    OPPORTUNITY_MANAGE = "opportunity.manage"
+
+    # Phase 14: Autonomous Skill + MCP + Knowledge Acquisition
+    SKILL_READ = "skill.read"
+    SKILL_DISCOVER = "skill.discover"
+    SKILL_REGISTER = "skill.register"
+    SKILL_MANAGE = "skill.manage"
+    MCP_READ = "mcp.read"
+    MCP_DISCOVER = "mcp.discover"
+    MCP_REGISTER = "mcp.register"
+    MCP_MANAGE = "mcp.manage"
+    KNOWLEDGE_READ = "knowledge.read"
+    KNOWLEDGE_DISCOVER = "knowledge.discover"
+    KNOWLEDGE_MANAGE = "knowledge.manage"
+
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):
