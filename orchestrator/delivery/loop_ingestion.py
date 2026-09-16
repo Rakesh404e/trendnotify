@@ -1,9 +1,9 @@
-"""End-to-end trend delivery loop connecting Ingestion, TrendDetector, ResearchAgent, and NotificationBroker."""
+"""End-to-end trend delivery loop with topic filtering, control plane integration, and lifecycle tracking."""
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
+import logging
 import threading
 import time
 from typing import Any
@@ -19,7 +19,9 @@ from orchestrator.notifications.models import (
     NotificationRequest,
     NotificationResult,
 )
-from orchestrator.trends.detector import TrendDetector, TrendSignal
+from orchestrator.notifications.rules import NotificationRule, NotificationRuleEngine
+from orchestrator.trends.detector import TrendDetector, TrendLifecycleState, TrendSignal
+from orchestrator.trends.filter import DeterministicTopicFilter, TopicFilterCriteria
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,7 @@ class DeliveryLoopResult:
 
 
 class TrendDeliveryLoop:
-    """Coordinates Ingestion -> Trends -> Research Agent -> Notification Broker."""
+    """Coordinates Ingestion -> Topic Filter -> Research Agent -> Notification Broker."""
 
     def __init__(
         self,
@@ -50,6 +52,11 @@ class TrendDeliveryLoop:
         notification_destination: str = "https://internal-webhook.example.com/alerts",
         scheduler: Any = None,
         orchestrator: Any = None,
+        control_repo: Any = None,
+        source_repo: Any = None,
+        filter_repo: Any = None,
+        topic_filter: DeterministicTopicFilter | None = None,
+        rule_engine: NotificationRuleEngine | None = None,
     ) -> None:
         self.ingestion_pipeline = ingestion_pipeline
         self.trend_detector = trend_detector
@@ -59,6 +66,11 @@ class TrendDeliveryLoop:
         self.notification_destination = notification_destination
         self.scheduler = scheduler
         self.orchestrator = orchestrator
+        self.control_repo = control_repo
+        self.source_repo = source_repo
+        self.filter_repo = filter_repo
+        self.topic_filter = topic_filter or DeterministicTopicFilter()
+        self.rule_engine = rule_engine or NotificationRuleEngine(notification_broker.notification_repo)
         self._running = False
 
     def run_cycle(
@@ -71,13 +83,32 @@ class TrendDeliveryLoop:
         cycle_task_id = task_id or f"cycle-{uuid4().hex[:8]}"
         now = time.time()
 
-        # 1. Ingest items
+        # Phase 11: Check Runtime Pause State
+        if self.control_repo and hasattr(self.control_repo, "get_runtime_state"):
+            if self.control_repo.get_runtime_state() == "paused":
+                logger.info("TrendDeliveryLoop is paused by control plane; skipping cycle.")
+                return DeliveryLoopResult(
+                    items_ingested=0,
+                    signals_detected=(),
+                    research_results=(),
+                    notifications_sent=(),
+                    status="paused",
+                )
+
+        # 1. Ingest items with per-source pause checks
         new_items: list[TrendItem] = []
         if self.scheduler:
             from orchestrator.core.agent import AgentDescriptor
             role_enum = actor_role if isinstance(actor_role, AgentRole) else AgentRole(actor_role)
             for source in self.ingestion_pipeline.sources:
                 source_name = getattr(source, "source_name", getattr(source, "name", "rss"))
+
+                # Phase 11: Check Source Pause State
+                if self.source_repo and hasattr(self.source_repo, "is_source_paused"):
+                    if self.source_repo.is_source_paused(source_name):
+                        logger.debug("Source %s is paused; skipping poll.", source_name)
+                        continue
+
                 if not self.scheduler.should_poll(source_name, now=now):
                     continue
 
@@ -150,17 +181,33 @@ class TrendDeliveryLoop:
             )
 
         # 2. Detect trends
-        signals = self.trend_detector.detect_trends(
+        raw_signals = self.trend_detector.detect_trends(
             new_items,
             actor_id=actor_id,
             task_id=cycle_task_id,
         )
 
+        # 3. Phase 11: Apply Deterministic Topic Filtering
+        active_criteria = self.filter_repo.get_filter() if self.filter_repo else TopicFilterCriteria()
+        accepted_signals: list[TrendSignal] = []
+        for sig in raw_signals:
+            relevant = [it for it in new_items if it.id in sig.item_ids]
+            filter_decision = self.topic_filter.evaluate(sig, relevant, active_criteria)
+            if not filter_decision.accepted:
+                logger.info("Trend '%s' dismissed by topic filter (%s)", sig.topic, filter_decision.reason)
+                if hasattr(self.trend_detector.signal_repo, "update_lifecycle_state"):
+                    self.trend_detector.signal_repo.update_lifecycle_state(sig.signal_id, TrendLifecycleState.DISMISSED)
+                continue
+            accepted_signals.append(sig)
+
         research_findings: list[dict[str, str]] = []
         notifications: list[NotificationResult] = []
 
-        # 3. For each detected trend, formulate research task with untrusted data wrappers
-        for sig in signals:
+        # 4. Formulate and execute research for accepted signals
+        for sig in accepted_signals:
+            if hasattr(self.trend_detector.signal_repo, "update_lifecycle_state"):
+                self.trend_detector.signal_repo.update_lifecycle_state(sig.signal_id, TrendLifecycleState.RESEARCHING)
+
             relevant_items = [it for it in new_items if it.id in sig.item_ids]
             untrusted_context_blocks = []
             for it in relevant_items:
@@ -199,11 +246,19 @@ class TrendDeliveryLoop:
                 task_outcome = self.research_agent.handle(res_task)
                 findings_text = str(task_outcome.output.get("findings") or task_outcome.summary or "")
                 research_findings.append({"topic": sig.topic, "findings": findings_text})
+                if hasattr(self.trend_detector.signal_repo, "update_lifecycle_state"):
+                    self.trend_detector.signal_repo.update_lifecycle_state(sig.signal_id, TrendLifecycleState.CONFIRMED)
             except Exception as task_err:
                 logger.error("Research task execution failed for signal %s: %s", sig.signal_id, task_err)
                 continue
 
-            # 4. Dispatch notification through broker with failure isolation
+            # 5. Phase 11: Evaluate Notification Rule Engine & Cooldown
+            rule = NotificationRule(min_score=active_criteria.notification_threshold)
+            should_notify, rule_reason = self.rule_engine.should_notify(sig, rule, now=now)
+            if not should_notify:
+                logger.info("Notification suppressed for trend '%s': %s", sig.topic, rule_reason)
+                continue
+
             notif_req = NotificationRequest(
                 request_id=f"notif-{uuid4().hex[:8]}",
                 channel=self.notification_channel,
@@ -211,7 +266,7 @@ class TrendDeliveryLoop:
                 title=f"Market Signal: {sig.topic.title()}",
                 message=findings_text or f"Detected emerging trend in {sig.topic} with score {sig.score:.2f}",
                 topic=sig.topic,
-                metadata={"signal_id": sig.signal_id, "score": sig.score},
+                metadata={"signal_id": sig.signal_id, "score": sig.score, "topic": sig.topic},
                 dedup_key=f"{sig.topic}:{self.notification_destination}",
             )
 
@@ -223,52 +278,32 @@ class TrendDeliveryLoop:
                     task_id=cycle_task_id,
                 )
                 notifications.append(notif_res)
+                if hasattr(self.trend_detector.signal_repo, "update_lifecycle_state"):
+                    self.trend_detector.signal_repo.update_lifecycle_state(sig.signal_id, TrendLifecycleState.NOTIFIED)
             except Exception as notif_err:
-                logger.error("Notification broker dispatch failed: %s", notif_err)
-                notifications.append(
-                    NotificationResult(
-                        notification_id=notif_req.request_id,
-                        channel=self.notification_channel,
-                        destination=self.notification_destination,
-                        status="failed",
-                        error=str(notif_err),
-                    )
-                )
+                logger.error("Notification dispatch failed for signal %s: %s", sig.signal_id, notif_err)
 
         return DeliveryLoopResult(
             items_ingested=len(new_items),
-            signals_detected=signals,
+            signals_detected=tuple(accepted_signals),
             research_results=tuple(research_findings),
             notifications_sent=tuple(notifications),
             status="completed",
         )
 
-    def run_continuous(
-        self,
-        stop_event: threading.Event | None = None,
-        tick_interval: float = 1.0,
-        max_cycles: int | None = None,
-    ) -> int:
-        """Continuously runs delivery cycles until stop_event is set or max_cycles is reached."""
+    def run_continuous(self, stop_event: Any = None, tick_interval: float = 2.0) -> None:
         self._running = True
-        cycles = 0
         while self._running:
             if stop_event is not None and stop_event.is_set():
                 break
-            if max_cycles is not None and cycles >= max_cycles:
-                break
-
             try:
                 self.run_cycle()
-                cycles += 1
-            except Exception as loop_err:
-                logger.error("Unexpected error in TrendDeliveryLoop cycle: %s", loop_err)
+            except Exception as err:
+                logger.error("Error in TrendDeliveryLoop cycle: %s", err)
 
-            end_sleep = time.time() + tick_interval
-            while time.time() < end_sleep:
+            sleep_ticks = int(tick_interval / 0.5)
+            for _ in range(max(1, sleep_ticks)):
                 if stop_event is not None and stop_event.is_set():
                     break
-                time.sleep(min(0.2, max(0.01, end_sleep - time.time())))
-
+                time.sleep(0.5)
         self._running = False
-        return cycles

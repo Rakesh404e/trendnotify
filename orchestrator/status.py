@@ -1,4 +1,4 @@
-"""Local CLI status command reporting live operational health, queue depth, and metrics."""
+"""Local CLI command for querying operational health, telemetry, and control state."""
 
 from __future__ import annotations
 
@@ -9,7 +9,13 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from orchestrator.persistence.sqlite import SQLiteDatabase, SQLiteOperationalMetricsRepository
+from orchestrator.persistence.sqlite import (
+    SQLiteControlStateRepository,
+    SQLiteDatabase,
+    SQLiteOperationalMetricsRepository,
+    SQLiteSourceControlRepository,
+    SQLiteTopicFilterRepository,
+)
 
 
 def render_status_summary(db_path: str, as_json: bool = False) -> str:
@@ -24,7 +30,14 @@ def render_status_summary(db_path: str, as_json: bool = False) -> str:
 
     db = SQLiteDatabase(db_path)
     metrics_repo = SQLiteOperationalMetricsRepository(db)
+    control_repo = SQLiteControlStateRepository(db)
+    source_repo = SQLiteSourceControlRepository(db)
+    filter_repo = SQLiteTopicFilterRepository(db)
+
     latest_snapshot = metrics_repo.get_latest_snapshot()
+    runtime_mode = control_repo.get_runtime_state()
+    source_ctrls = source_repo.list_source_controls()
+    topic_filter = filter_repo.get_filter().to_dict()
 
     integrity_status = "UNKNOWN"
     total_tasks = 0
@@ -48,10 +61,16 @@ def render_status_summary(db_path: str, as_json: bool = False) -> str:
     if as_json:
         result = {
             "status": latest_snapshot.get("status", "healthy") if latest_snapshot else ("healthy" if integrity_status == "ok" else "unhealthy"),
+            "runtime_mode": runtime_mode,
             "database": {
                 "path": db_path,
                 "integrity": integrity_status,
                 "size_bytes": p.stat().st_size,
+            },
+            "control": {
+                "runtime_state": runtime_mode,
+                "source_controls": source_ctrls,
+                "topic_filter": topic_filter,
             },
             "counts": {
                 "tasks_total": total_tasks,
@@ -71,6 +90,7 @@ def render_status_summary(db_path: str, as_json: bool = False) -> str:
     ]
     status_str = latest_snapshot.get("status", "healthy").upper() if latest_snapshot else ("HEALTHY" if integrity_status == "ok" else "UNHEALTHY")
     lines.append(f"Service Status     : {status_str}")
+    lines.append(f"Control State      : {runtime_mode.upper()}")
     if latest_snapshot:
         uptime = latest_snapshot.get("uptime_seconds", 0)
         started = latest_snapshot.get("started_at", "unknown")
@@ -88,7 +108,15 @@ def render_status_summary(db_path: str, as_json: bool = False) -> str:
     if latest_snapshot and latest_snapshot.get("source_health"):
         lines.append("Sources:")
         for src, info in latest_snapshot["source_health"].items():
-            lines.append(f"  - {src:<15}: {info.get('status', 'ok')} (interval: {info.get('current_interval', 0)}s, empty: {info.get('consecutive_empty', 0)})")
+            ctrl = source_ctrls.get(src, {})
+            pause_tag = " [PAUSED]" if ctrl.get("is_paused") else ""
+            lines.append(f"  - {src:<15}: {info.get('status', 'ok')}{pause_tag} (interval: {info.get('current_interval', 0)}s, empty: {info.get('consecutive_empty', 0)})")
+
+    lines.append("\n--- Topic Filter & Intelligence ---")
+    lines.append(f"Allowed Keywords   : {', '.join(topic_filter.get('allowed_keywords', [])) or 'None (All Allowed)'}")
+    lines.append(f"Blocked Keywords   : {', '.join(topic_filter.get('blocked_keywords', [])) or 'None'}")
+    lines.append(f"Min Score Threshold: {topic_filter.get('min_score', 1.5)}")
+    lines.append(f"Notification Thresh: {topic_filter.get('notification_threshold', 2.0)}")
 
     lines.append("\n--- Notifications ---")
     lines.append(f"Dispatched Alerts  : {total_notifications}")

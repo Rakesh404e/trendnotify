@@ -1,4 +1,4 @@
-"""Defines fine-grained capability identifiers for TrendNotify."""
+"""Capabilities representing least-privilege actions across TrendNotify."""
 
 from __future__ import annotations
 
@@ -27,6 +27,21 @@ class Capability(StrEnum):
     REDDIT_READ = "reddit.read"
     HACKERNEWS_READ = "hackernews.read"
     NOTIFICATION_SEND = "notification.send"
+
+    # Phase 11: Control Plane Capabilities
+    RUNTIME_READ = "runtime.read"
+    RUNTIME_PAUSE = "runtime.pause"
+    RUNTIME_RESUME = "runtime.resume"
+    SOURCE_CONFIGURE = "source.configure"
+    SOURCE_PAUSE = "source.pause"
+    SOURCE_RESUME = "source.resume"
+    INGESTION_TRIGGER = "ingestion.trigger"
+    TREND_READ = "trend.read"
+    NOTIFICATION_READ = "notification.read"
+    TASK_READ = "task.read"
+    TOPIC_FILTER_CONFIGURE = "topic.filter.configure"
+    NOTIFICATION_RULE_CONFIGURE = "notification.rule.configure"
+    RESEARCH_TRIGGER = "research.trigger"
 
 
 def capability_name(capability: Capability | str) -> str:

@@ -20,6 +20,20 @@
     {"capability": "rss.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
     {"capability": "reddit.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
     {"capability": "hackernews.read", "allowed_roles": ["orchestrator", "research", "ingestion"], "denied_roles": ["developer", "social"], "approval_required": false},
-    {"capability": "notification.send", "allowed_roles": ["orchestrator", "notification", "delivery"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": false, "constraints": {"channel": ["webhook", "discord", "telegram"]}}
+    {"capability": "notification.send", "allowed_roles": ["orchestrator", "notification", "delivery"], "denied_roles": ["developer", "qa", "security", "research", "social"], "approval_required": false, "constraints": {"channel": ["webhook", "discord", "telegram"]}},
+    
+    {"capability": "runtime.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
+    {"capability": "runtime.pause", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research", "social"], "approval_required": false},
+    {"capability": "runtime.resume", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research", "social"], "approval_required": false},
+    {"capability": "source.configure", "allowed_roles": ["admin"], "denied_roles": ["operator", "auditor", "developer", "research"], "approval_required": false},
+    {"capability": "source.pause", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
+    {"capability": "source.resume", "allowed_roles": ["admin", "operator"], "denied_roles": ["auditor", "developer", "research"], "approval_required": false},
+    {"capability": "ingestion.trigger", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["auditor", "social"], "approval_required": false},
+    {"capability": "trend.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator", "research"], "denied_roles": [], "approval_required": false},
+    {"capability": "notification.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator"], "denied_roles": [], "approval_required": false},
+    {"capability": "task.read", "allowed_roles": ["admin", "operator", "auditor", "orchestrator", "research", "developer", "qa", "security"], "denied_roles": [], "approval_required": false},
+    {"capability": "topic.filter.configure", "allowed_roles": ["admin"], "denied_roles": ["operator", "auditor", "developer", "research"], "approval_required": false},
+    {"capability": "notification.rule.configure", "allowed_roles": ["admin"], "denied_roles": ["operator", "auditor", "developer", "research"], "approval_required": false},
+    {"capability": "research.trigger", "allowed_roles": ["admin", "operator", "orchestrator"], "denied_roles": ["auditor"], "approval_required": false}
   ]
 }

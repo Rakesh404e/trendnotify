@@ -1,13 +1,12 @@
-"""Agent contracts. Specialist implementations belong in a later layer."""
+"""Agent abstraction and descriptor declarations."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Protocol, TYPE_CHECKING
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from .task import Task, TaskResult
+from orchestrator.core.task import Task, TaskResult
 
 
 class AgentRole(StrEnum):
@@ -21,6 +20,11 @@ class AgentRole(StrEnum):
     PAYMENTS = "payments"
     GROWTH = "growth"
     SOCIAL = "social"
+
+    # Phase 11: Control Plane Roles
+    ADMIN = "admin"
+    OPERATOR = "operator"
+    AUDITOR = "auditor"
 
 
 class AgentStatus(StrEnum):

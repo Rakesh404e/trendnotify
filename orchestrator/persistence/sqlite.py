@@ -18,7 +18,6 @@ from orchestrator.persistence.interfaces import (
     ExecutionHistoryRepository,
     IngestionRepository,
     NotificationRepository,
-    OperationalMetricsRepository,
     PlanRepository,
     ScopedMemoryRepository,
     TaskRepository,
@@ -157,7 +156,8 @@ CREATE TABLE IF NOT EXISTS trend_signals (
     sources TEXT NOT NULL,
     item_ids TEXT NOT NULL,
     detected_at TEXT NOT NULL,
-    metadata TEXT
+    metadata TEXT,
+    lifecycle_state TEXT NOT NULL DEFAULT 'detected'
 );
 
 CREATE TABLE IF NOT EXISTS notification_history (
@@ -197,6 +197,43 @@ CREATE TABLE IF NOT EXISTS operational_metrics (
 );
 CREATE INDEX IF NOT EXISTS idx_operational_metrics_created_at ON operational_metrics(created_at);
 
+CREATE TABLE IF NOT EXISTS control_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS source_controls (
+    source_name TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    is_paused INTEGER NOT NULL DEFAULT 0,
+    configured_interval REAL NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS topic_filters (
+    filter_id TEXT PRIMARY KEY,
+    allowed_keywords TEXT NOT NULL,
+    blocked_keywords TEXT NOT NULL,
+    min_score REAL NOT NULL,
+    min_source_diversity INTEGER NOT NULL,
+    notification_threshold REAL NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS config_versions (
+    version_id TEXT PRIMARY KEY,
+    config_type TEXT NOT NULL,
+    changed_by TEXT NOT NULL,
+    previous_value TEXT NOT NULL,
+    new_value TEXT NOT NULL,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+
 """
 
 
@@ -232,6 +269,13 @@ class SQLiteDatabase:
             self._conn.execute("PRAGMA synchronous = NORMAL;")
             self._conn.execute("PRAGMA foreign_keys = ON;")
             self._conn.executescript(SCHEMA_SQL)
+            try:
+                cols = [col[1] for col in self._conn.execute("PRAGMA table_info(trend_signals)").fetchall()]
+                if "lifecycle_state" not in cols:
+                    self._conn.execute("ALTER TABLE trend_signals ADD COLUMN lifecycle_state TEXT NOT NULL DEFAULT 'detected'")
+                    self._conn.commit()
+            except Exception:
+                pass
 
             cursor = self._conn.execute("PRAGMA table_info(tasks)")
             cols = {row["name"] for row in cursor.fetchall()}
@@ -794,6 +838,32 @@ class SQLiteDeploymentRepository:
         cur = self.db._conn.execute(query, params)
         return tuple(self._row_to_record(r) for r in cur.fetchall())
 
+    def list_recent(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.db._conn.execute(
+            """
+            SELECT notification_id, channel, destination, title, status, error, metadata, created_at, sent_at
+            FROM notification_history
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        results = []
+        for r in rows:
+            meta = json.loads(r["metadata"]) if r["metadata"] else {}
+            results.append({
+                "notification_id": r["notification_id"],
+                "channel": r["channel"],
+                "destination": r["destination"],
+                "title": r["title"],
+                "status": r["status"],
+                "error": r["error"],
+                "metadata": meta,
+                "created_at": r["created_at"],
+                "sent_at": r["sent_at"],
+            })
+        return results
+
     def get_latest_deployment(self, environment: str) -> Any | None:
         cur = self.db._conn.execute(
             "SELECT * FROM deployments WHERE environment = ? ORDER BY created_at DESC LIMIT 1",
@@ -919,15 +989,17 @@ class SQLiteTrendSignalRepository:
             self.db._conn.execute(
                 """
                 INSERT INTO trend_signals (
-                    signal_id, topic, score, sources, item_ids, detected_at, metadata
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    signal_id, topic, score, sources, item_ids, detected_at, metadata, lifecycle_state
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(signal_id) DO UPDATE SET
                     score = excluded.score,
-                    metadata = excluded.metadata;
+                    metadata = excluded.metadata,
+                    lifecycle_state = excluded.lifecycle_state;
                 """,
                 (
                     signal.signal_id, signal.topic, signal.score, sources_json,
                     item_ids_json, _iso(signal.detected_at), meta_json,
+                    getattr(signal, "lifecycle_state", "detected"),
                 ),
             )
 
@@ -946,6 +1018,8 @@ class SQLiteTrendSignalRepository:
         sources = tuple(json.loads(row["sources"]))
         item_ids = tuple(json.loads(row["item_ids"]))
         meta = json.loads(row["metadata"]) if row["metadata"] else {}
+        keys = row.keys()
+        l_state = row["lifecycle_state"] if "lifecycle_state" in keys else "detected"
         return TrendSignal(
             signal_id=row["signal_id"],
             topic=row["topic"],
@@ -954,7 +1028,16 @@ class SQLiteTrendSignalRepository:
             item_ids=item_ids,
             detected_at=_parse_dt(row["detected_at"]) or datetime.now(UTC),
             metadata=meta,
+            lifecycle_state=l_state,
         )
+
+    def update_lifecycle_state(self, signal_id: str, state: str) -> bool:
+        cur = self.db._conn.execute(
+            "UPDATE trend_signals SET lifecycle_state = ? WHERE signal_id = ?",
+            (state, signal_id),
+        )
+        self.db._conn.commit()
+        return cur.rowcount > 0
 
 
 class SQLiteNotificationRepository:
@@ -1017,6 +1100,32 @@ class SQLiteNotificationRepository:
 
         cur = self.db._conn.execute(query, params)
         return tuple(self._row_to_record(r) for r in cur.fetchall())
+
+    def list_recent(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.db._conn.execute(
+            """
+            SELECT notification_id, channel, destination, title, status, error, metadata, created_at, sent_at
+            FROM notification_history
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        results = []
+        for r in rows:
+            meta = json.loads(r["metadata"]) if r["metadata"] else {}
+            results.append({
+                "notification_id": r["notification_id"],
+                "channel": r["channel"],
+                "destination": r["destination"],
+                "title": r["title"],
+                "status": r["status"],
+                "error": r["error"],
+                "metadata": meta,
+                "created_at": r["created_at"],
+                "sent_at": r["sent_at"],
+            })
+        return results
 
     def is_duplicate_notification(self, *, dedup_key: str, window_seconds: int = 1800) -> bool:
         now_ts = datetime.now(UTC).timestamp()
@@ -1102,6 +1211,199 @@ class SQLiteOperationalMetricsRepository:
             item["recorded_at"] = r["created_at"]
             snapshots.append(item)
         return tuple(snapshots)
+
+
+class SQLiteControlStateRepository:
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def get_runtime_state(self) -> str:
+        row = self.db._conn.execute("SELECT value FROM control_state WHERE key = 'runtime_status'").fetchone()
+        return row[0] if row else "active"
+
+    def set_runtime_state(self, state: str, updated_by: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        self.db._conn.execute(
+            """
+            INSERT INTO control_state (key, value, updated_at, updated_by)
+            VALUES ('runtime_status', ?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by
+            """,
+            (state, now, updated_by),
+        )
+        self.db._conn.commit()
+
+
+class SQLiteSourceControlRepository:
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def get_source_control(self, source_name: str) -> dict[str, Any] | None:
+        row = self.db._conn.execute(
+            "SELECT source_name, enabled, is_paused, configured_interval, updated_at, updated_by FROM source_controls WHERE source_name = ?",
+            (source_name,),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "source_name": row[0],
+            "enabled": bool(row[1]),
+            "is_paused": bool(row[2]),
+            "configured_interval": float(row[3]),
+            "updated_at": row[4],
+            "updated_by": row[5],
+        }
+
+    def is_source_paused(self, source_name: str) -> bool:
+        ctrl = self.get_source_control(source_name)
+        return bool(ctrl.get("is_paused", False)) if ctrl else False
+
+    def list_source_controls(self) -> dict[str, dict[str, Any]]:
+        rows = self.db._conn.execute(
+            "SELECT source_name, enabled, is_paused, configured_interval, updated_at, updated_by FROM source_controls"
+        ).fetchall()
+        return {
+            r[0]: {
+                "source_name": r[0],
+                "enabled": bool(r[1]),
+                "is_paused": bool(r[2]),
+                "configured_interval": float(r[3]),
+                "updated_at": r[4],
+                "updated_by": r[5],
+            }
+            for r in rows
+        }
+
+    def set_source_control(
+        self,
+        source_name: str,
+        enabled: bool,
+        is_paused: bool,
+        interval: float,
+        updated_by: str,
+    ) -> None:
+        now = datetime.now(UTC).isoformat()
+        self.db._conn.execute(
+            """
+            INSERT INTO source_controls (source_name, enabled, is_paused, configured_interval, updated_at, updated_by)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_name) DO UPDATE SET
+                enabled=excluded.enabled,
+                is_paused=excluded.is_paused,
+                configured_interval=excluded.configured_interval,
+                updated_at=excluded.updated_at,
+                updated_by=excluded.updated_by
+            """,
+            (source_name, 1 if enabled else 0, 1 if is_paused else 0, float(interval), now, updated_by),
+        )
+        self.db._conn.commit()
+
+
+class SQLiteTopicFilterRepository:
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self.db = db
+
+    def get_filter(self, filter_id: str = "default") -> TopicFilterCriteria:
+        from orchestrator.trends.filter import TopicFilterCriteria
+        row = self.db._conn.execute(
+            "SELECT allowed_keywords, blocked_keywords, min_score, min_source_diversity, notification_threshold FROM topic_filters WHERE filter_id = ?",
+            (filter_id,),
+        ).fetchone()
+        if not row:
+            return TopicFilterCriteria()
+        return TopicFilterCriteria(
+            allowed_keywords=tuple(json.loads(row[0])),
+            blocked_keywords=tuple(json.loads(row[1])),
+            min_score=float(row[2]),
+            min_source_diversity=int(row[3]),
+            notification_threshold=float(row[4]),
+        )
+
+    def save_filter(self, criteria: Any, updated_by: str, filter_id: str = "default") -> None:
+        now = datetime.now(UTC).isoformat()
+        self.db._conn.execute(
+            """
+            INSERT INTO topic_filters (filter_id, allowed_keywords, blocked_keywords, min_score, min_source_diversity, notification_threshold, updated_at, updated_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(filter_id) DO UPDATE SET
+                allowed_keywords=excluded.allowed_keywords,
+                blocked_keywords=excluded.blocked_keywords,
+                min_score=excluded.min_score,
+                min_source_diversity=excluded.min_source_diversity,
+                notification_threshold=excluded.notification_threshold,
+                updated_at=excluded.updated_at,
+                updated_by=excluded.updated_by
+            """,
+            (
+                filter_id,
+                json.dumps(list(criteria.allowed_keywords)),
+                json.dumps(list(criteria.blocked_keywords)),
+                float(criteria.min_score),
+                int(criteria.min_source_diversity),
+                float(criteria.notification_threshold),
+                now,
+                updated_by,
+            ),
+        )
+        self.db._conn.commit()
+
+
+class SQLiteConfigVersionRepository:
+    def __init__(self, db: SQLiteDatabase) -> None:
+        from uuid import uuid4
+        self.db = db
+        self._uuid4 = uuid4
+
+    def record_change(
+        self,
+        config_type: str,
+        previous_value: Mapping[str, Any],
+        new_value: Mapping[str, Any],
+        changed_by: str,
+        reason: str | None = None,
+    ) -> str:
+        version_id = f"ver-{self._uuid4().hex[:10]}"
+        now = datetime.now(UTC).isoformat()
+        self.db._conn.execute(
+            """
+            INSERT INTO config_versions (version_id, config_type, changed_by, previous_value, new_value, reason, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                version_id,
+                config_type,
+                changed_by,
+                json.dumps(dict(previous_value)),
+                json.dumps(dict(new_value)),
+                reason or "",
+                now,
+            ),
+        )
+        self.db._conn.commit()
+        return version_id
+
+    def list_versions(self, limit: int = 50) -> Sequence[Mapping[str, Any]]:
+        rows = self.db._conn.execute(
+            """
+            SELECT version_id, config_type, changed_by, previous_value, new_value, reason, created_at
+            FROM config_versions
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [
+            {
+                "version_id": r[0],
+                "config_type": r[1],
+                "changed_by": r[2],
+                "previous_value": json.loads(r[3]),
+                "new_value": json.loads(r[4]),
+                "reason": r[5],
+                "created_at": r[6],
+            }
+            for r in rows
+        ]
 
 
 SQLiteMemoryRepository = SQLiteScopedMemoryRepository

@@ -1,6 +1,8 @@
 """Persistence layer for durable state, memory, execution history, and audit."""
 
 from .interfaces import (
+    ConfigVersionRepository,
+    ControlStateRepository,
     DeploymentRepository,
     ExecutionHistoryRepository,
     IngestionRepository,
@@ -8,11 +10,15 @@ from .interfaces import (
     OperationalMetricsRepository,
     PlanRepository,
     ScopedMemoryRepository,
+    SourceControlRepository,
     TaskRepository,
+    TopicFilterRepository,
     TrendSignalRepository,
 )
 from .sqlite import (
     SQLiteAuditLogger,
+    SQLiteConfigVersionRepository,
+    SQLiteControlStateRepository,
     SQLiteDatabase,
     SQLiteDeploymentRepository,
     SQLiteExecutionHistoryRepository,
@@ -22,18 +28,29 @@ from .sqlite import (
     SQLiteOperationalMetricsRepository,
     SQLitePlanRepository,
     SQLiteScopedMemoryRepository,
+    SQLiteSourceControlRepository,
     SQLiteTaskRepository,
+    SQLiteTopicFilterRepository,
     SQLiteTrendSignalRepository,
 )
 
 __all__ = [
+    "ConfigVersionRepository",
+    "ControlStateRepository",
     "DeploymentRepository",
     "ExecutionHistoryRepository",
     "IngestionRepository",
     "NotificationRepository",
     "OperationalMetricsRepository",
     "PlanRepository",
+    "ScopedMemoryRepository",
+    "SourceControlRepository",
+    "TaskRepository",
+    "TopicFilterRepository",
+    "TrendSignalRepository",
     "SQLiteAuditLogger",
+    "SQLiteConfigVersionRepository",
+    "SQLiteControlStateRepository",
     "SQLiteDatabase",
     "SQLiteDeploymentRepository",
     "SQLiteExecutionHistoryRepository",
@@ -43,9 +60,8 @@ __all__ = [
     "SQLiteOperationalMetricsRepository",
     "SQLitePlanRepository",
     "SQLiteScopedMemoryRepository",
+    "SQLiteSourceControlRepository",
     "SQLiteTaskRepository",
+    "SQLiteTopicFilterRepository",
     "SQLiteTrendSignalRepository",
-    "ScopedMemoryRepository",
-    "TaskRepository",
-    "TrendSignalRepository",
 ]

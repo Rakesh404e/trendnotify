@@ -1,34 +1,43 @@
-"""Deterministic, explainable trend aggregation and signal detection."""
+"""Trend detection with explainable scoring, topic relevance boost, and lifecycle state."""
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from types import MappingProxyType
+from datetime import datetime, timezone
+from enum import StrEnum
+import re
 from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 from orchestrator.ingestion.models import TrendItem
 from orchestrator.persistence.interfaces import TrendSignalRepository
 from orchestrator.security.audit import AuditLogger
-from orchestrator.security.redaction import redact_value
+
+UTC = timezone.utc
 
 STOPWORDS = frozenset({
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "he",
-    "in", "is", "it", "its", "of", "on", "that", "the", "to", "was", "were",
-    "will", "with", "this", "but", "they", "have", "had", "what", "when",
-    "where", "who", "which", "why", "how", "all", "any", "both", "each",
-    "few", "more", "most", "other", "some", "such", "no", "nor", "not",
-    "only", "own", "same", "so", "than", "too", "very", "can", "just",
-    "should", "now", "http", "https", "com", "www", "new", "via",
+    "the", "a", "an", "and", "or", "in", "on", "at", "to", "for", "of", "with",
+    "by", "from", "is", "are", "was", "were", "be", "been", "this", "that", "it",
+    "how", "what", "why", "who", "when", "where", "new", "about", "into", "over",
+    "after", "can", "could", "will", "would", "should", "your", "their", "more",
+    "some", "any", "which", "there", "then", "them", "these", "those", "than",
 })
+
+
+class TrendLifecycleState(StrEnum):
+    """Lifecycle progression of a detected market signal."""
+
+    DETECTED = "detected"
+    RESEARCHING = "researching"
+    CONFIRMED = "confirmed"
+    NOTIFIED = "notified"
+    DISMISSED = "dismissed"
 
 
 @dataclass(frozen=True, slots=True)
 class TrendSignal:
-    """A detected trend or emerging market signal."""
+    """Detected market signal with explainable scoring breakdown and lifecycle state."""
 
     signal_id: str
     topic: str
@@ -37,9 +46,7 @@ class TrendSignal:
     item_ids: tuple[str, ...]
     detected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     metadata: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "metadata", MappingProxyType(dict(redact_value(self.metadata or {}))))
+    lifecycle_state: str = TrendLifecycleState.DETECTED
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +57,7 @@ class TrendSignal:
             "item_ids": list(self.item_ids),
             "detected_at": self.detected_at.isoformat(),
             "metadata": dict(self.metadata),
+            "lifecycle_state": self.lifecycle_state,
         }
 
 
@@ -62,10 +70,12 @@ class TrendDetector:
         signal_repo: TrendSignalRepository,
         audit_logger: AuditLogger,
         min_score: float = 1.5,
+        priority_keywords: Sequence[str] | None = None,
     ) -> None:
         self.signal_repo = signal_repo
         self.audit_logger = audit_logger
         self.min_score = min_score
+        self.priority_keywords = set(k.lower() for k in (priority_keywords or ()))
 
     @staticmethod
     def _extract_keywords(text: str) -> list[str]:
@@ -110,7 +120,31 @@ class TrendDetector:
 
             avg_recency = sum(recency_factors) / len(recency_factors) if recency_factors else 1.0
             mention_count = len(matched_items)
-            score = mention_count * source_multiplier * avg_recency
+
+            # Phase 11: Configured Topic Relevance Boost
+            relevance_boost = 1.25 if (topic.lower() in self.priority_keywords or any(self.priority_keywords.intersection(self._extract_keywords(it.title)) for it in matched_items)) else 1.0
+
+            # Phase 11: Repeated Emergence Boost (historical signals in signal_repo)
+            recurrence_boost = 1.0
+            try:
+                historical = self.signal_repo.list_signals(limit=50)
+                if any(h.topic.lower() == topic.lower() for h in historical):
+                    recurrence_boost = 1.2
+            except Exception:
+                pass
+
+            raw_score = mention_count * source_multiplier * avg_recency * relevance_boost * recurrence_boost
+            score = round(raw_score, 3)
+
+            score_breakdown = {
+                "mention_count": mention_count,
+                "sources_count": len(unique_sources),
+                "source_multiplier": round(source_multiplier, 2),
+                "recency_multiplier": round(avg_recency, 2),
+                "relevance_boost": round(relevance_boost, 2),
+                "recurrence_boost": round(recurrence_boost, 2),
+                "final_score": score,
+            }
 
             if score >= self.min_score:
                 sig = TrendSignal(
@@ -120,7 +154,8 @@ class TrendDetector:
                     sources=unique_sources,
                     item_ids=tuple(it.id for it in matched_items),
                     detected_at=now,
-                    metadata={"mention_count": mention_count, "sources_count": len(unique_sources)},
+                    metadata={"score_breakdown": score_breakdown},
+                    lifecycle_state=TrendLifecycleState.DETECTED,
                 )
                 self.signal_repo.save_signal(sig)
                 self.audit_logger.record(
@@ -133,6 +168,7 @@ class TrendDetector:
                         "topic": sig.topic,
                         "score": sig.score,
                         "sources": list(sig.sources),
+                        "score_breakdown": score_breakdown,
                     },
                 )
                 signals.append(sig)

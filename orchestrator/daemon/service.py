@@ -14,6 +14,7 @@ from orchestrator.agents.registry import AgentRegistry
 from orchestrator.agents.research import create_research_agent
 from orchestrator.agents.specialists import register_foundation_specialists
 from orchestrator.config import load_configuration
+from orchestrator.control.service import ControlPlane
 from orchestrator.core.orchestrator import Orchestrator
 from orchestrator.core.policy import PolicyEngine
 from orchestrator.delivery.loop_ingestion import TrendDeliveryLoop
@@ -21,8 +22,11 @@ from orchestrator.ingestion.pipeline import IngestionPipeline
 from orchestrator.ingestion.sources import HackerNewsSource, RedditSource, RSSFeedSource
 from orchestrator.logging import configure_logging
 from orchestrator.notifications.broker import NotificationBroker
+from orchestrator.notifications.rules import NotificationRuleEngine
 from orchestrator.persistence.sqlite import (
     SQLiteAuditLogger,
+    SQLiteConfigVersionRepository,
+    SQLiteControlStateRepository,
     SQLiteDatabase,
     SQLiteDeploymentRepository,
     SQLiteExecutionHistoryRepository,
@@ -31,7 +35,9 @@ from orchestrator.persistence.sqlite import (
     SQLiteOperationalMetricsRepository,
     SQLitePlanRepository,
     SQLiteScopedMemoryRepository,
+    SQLiteSourceControlRepository,
     SQLiteTaskRepository,
+    SQLiteTopicFilterRepository,
     SQLiteTrendSignalRepository,
 )
 from orchestrator.scheduler.adaptive import AdaptiveSourceScheduler
@@ -40,6 +46,7 @@ from orchestrator.telemetry.health import RuntimeHealthMonitor
 from orchestrator.tools.llm_router import create_llm_router_tool
 from orchestrator.tools.tool_registry import ToolRegistry
 from orchestrator.trends.detector import TrendDetector
+from orchestrator.trends.filter import DeterministicTopicFilter
 from orchestrator.worker.daemon import WorkerDaemon
 
 logger = logging.getLogger("orchestrator.daemon.service")
@@ -74,6 +81,12 @@ class TrendNotifyRuntime:
         self.signal_repo = SQLiteTrendSignalRepository(self.db)
         self.notification_repo = SQLiteNotificationRepository(self.db)
         self.metrics_repo = SQLiteOperationalMetricsRepository(self.db)
+
+        # Phase 11: Control Plane Repositories
+        self.control_repo = SQLiteControlStateRepository(self.db)
+        self.source_repo = SQLiteSourceControlRepository(self.db)
+        self.filter_repo = SQLiteTopicFilterRepository(self.db)
+        self.version_repo = SQLiteConfigVersionRepository(self.db)
 
         self.config = load_configuration(self.config_dir)
         self.policy = PolicyEngine(list(self.config.policy_rules))
@@ -116,9 +129,13 @@ class TrendNotifyRuntime:
         )
 
         self.scheduler = AdaptiveSourceScheduler()
-        self.scheduler.register_source(hn_source.source_name, configured_interval=300.0)
-        self.scheduler.register_source(rss_source.source_name, configured_interval=600.0)
-        self.scheduler.register_source(reddit_source.source_name, configured_interval=600.0)
+        # Initialize scheduler with persisted intervals if present
+        hn_ctrl = self.source_repo.get_source_control("hackernews")
+        rss_ctrl = self.source_repo.get_source_control("rss")
+        reddit_ctrl = self.source_repo.get_source_control("reddit")
+        self.scheduler.register_source(hn_source.source_name, configured_interval=hn_ctrl["configured_interval"] if hn_ctrl else 300.0)
+        self.scheduler.register_source(rss_source.source_name, configured_interval=rss_ctrl["configured_interval"] if rss_ctrl else 600.0)
+        self.scheduler.register_source(reddit_source.source_name, configured_interval=reddit_ctrl["configured_interval"] if reddit_ctrl else 600.0)
 
         self.trend_detector = TrendDetector(
             signal_repo=self.signal_repo,
@@ -131,6 +148,10 @@ class TrendNotifyRuntime:
             notification_repo=self.notification_repo,
         )
 
+        # Phase 11: Topic filter and notification rule engine
+        self.topic_filter = DeterministicTopicFilter()
+        self.rule_engine = NotificationRuleEngine(self.notification_repo)
+
         self.delivery_loop = TrendDeliveryLoop(
             ingestion_pipeline=self.ingestion_pipeline,
             trend_detector=self.trend_detector,
@@ -138,6 +159,11 @@ class TrendNotifyRuntime:
             notification_broker=self.notification_broker,
             scheduler=self.scheduler,
             orchestrator=self.orchestrator,
+            control_repo=self.control_repo,
+            source_repo=self.source_repo,
+            filter_repo=self.filter_repo,
+            topic_filter=self.topic_filter,
+            rule_engine=self.rule_engine,
         )
 
         self.health_monitor = RuntimeHealthMonitor(
@@ -149,6 +175,21 @@ class TrendNotifyRuntime:
         )
         self.alert_manager = OperationalAlertManager(
             notification_broker=self.notification_broker,
+        )
+
+        self.control_plane = ControlPlane(
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            control_repo=self.control_repo,
+            source_repo=self.source_repo,
+            filter_repo=self.filter_repo,
+            version_repo=self.version_repo,
+            signal_repo=self.signal_repo,
+            task_repo=self.task_repo,
+            notification_repo=self.notification_repo,
+            scheduler=self.scheduler,
+            delivery_loop=self.delivery_loop,
+            orchestrator=self.orchestrator,
         )
 
     def _worker_thread_main(self) -> None:
