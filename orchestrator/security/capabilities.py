@@ -71,6 +71,15 @@ class Capability(StrEnum):
     KNOWLEDGE_DISCOVER = "knowledge.discover"
     KNOWLEDGE_MANAGE = "knowledge.manage"
 
+    # Phase 17: Production-Style Web Runtime & Cloudflare Preview
+    RUNTIME_CREATE = "runtime.create"
+    RUNTIME_EXEC = "runtime.exec"
+    RUNTIME_INSTALL = "runtime.install"
+    RUNTIME_BUILD = "runtime.build"
+    RUNTIME_TEST = "runtime.test"
+    RUNTIME_LOGS = "runtime.logs"
+    RUNTIME_HEALTH = "runtime.health"
+    DEPLOYMENT_CLOUDFLARE_PREVIEW = "deployment.cloudflare.preview"
 
 
 def capability_name(capability: Capability | str) -> str:

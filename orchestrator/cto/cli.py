@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import sys
 from typing import Any
 
@@ -16,6 +17,7 @@ from orchestrator.cto.interpreter import CTOInterpreter
 from orchestrator.cto.models import AutonomousMode, CTOResponse
 from orchestrator.delivery.deployer import LocalGitDeploymentExecutor, SafeDeploymentPipeline
 from orchestrator.delivery.models import DeploymentConfig, Environment
+from orchestrator.deployment.cloudflare import CloudflarePreviewDeployer
 from orchestrator.execution.manager import AutonomousExecutionManager
 from orchestrator.execution.sqlite import SQLiteExecutionStateRepository
 from orchestrator.persistence.sqlite import (
@@ -89,6 +91,14 @@ def build_default_cto_executor(
         CapabilityRule(capability="skill.discover", allowed_roles=frozenset({"admin", "operator", "orchestrator", "research", "developer"})),
         CapabilityRule(capability="skill.register", allowed_roles=frozenset({"admin", "operator", "orchestrator", "research"})),
         CapabilityRule(capability="knowledge.read", allowed_roles=frozenset({"admin", "operator", "orchestrator", "developer", "research", "security", "qa"})),
+        CapabilityRule(capability="runtime.create", allowed_roles=frozenset({"developer", "orchestrator", "admin"})),
+        CapabilityRule(capability="runtime.exec", allowed_roles=frozenset({"developer", "orchestrator", "admin", "qa"})),
+        CapabilityRule(capability="runtime.install", allowed_roles=frozenset({"developer", "orchestrator", "admin"})),
+        CapabilityRule(capability="runtime.build", allowed_roles=frozenset({"developer", "orchestrator", "admin", "qa"})),
+        CapabilityRule(capability="runtime.test", allowed_roles=frozenset({"qa", "orchestrator", "developer", "admin"})),
+        CapabilityRule(capability="runtime.logs", allowed_roles=frozenset({"qa", "orchestrator", "developer", "admin", "operator"})),
+        CapabilityRule(capability="runtime.health", allowed_roles=frozenset({"qa", "orchestrator", "developer", "admin", "operator"})),
+        CapabilityRule(capability="deployment.cloudflare.preview", allowed_roles=frozenset({"admin", "operator", "orchestrator"})),
     ]
     policy_engine = PolicyEngine(rules)
 
@@ -147,6 +157,10 @@ def build_default_cto_executor(
         ),
     )
 
+    cloudflare_deployer = CloudflarePreviewDeployer(
+        credential_broker=credential_broker,
+    )
+
     execution_manager = AutonomousExecutionManager(
         policy_engine=policy_engine,
         audit_logger=audit_logger,
@@ -155,6 +169,7 @@ def build_default_cto_executor(
         orchestrator=orchestrator,
         execution_repo=execution_repo,
         deployment_pipeline=deployment_pipeline,
+        cloudflare_deployer=cloudflare_deployer,
         acquisition_service=acquisition_service,
     )
 
@@ -513,8 +528,27 @@ def main(args: list[str] | None = None, executor: CTOExecutor | None = None) -> 
 
         elif parsed.command == "inspect":
             stat = executor.get_status(parsed.product_id, actor_id=parsed.actor, actor_role=role)
-            stat_dict = stat.state if hasattr(stat, "state") and stat.state else stat.to_dict()
-            print(json.dumps(stat_dict, indent=2))
+            stat_dict = dict(stat.state) if hasattr(stat, "state") and stat.state else stat.to_dict()
+            manifest_p = Path(parsed.repo) / "workspaces" / parsed.product_id / ".project_manifest.json"
+            if manifest_p.is_file():
+                try:
+                    stat_dict["manifest"] = json.loads(manifest_p.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+            if parsed.json:
+                print(json.dumps(stat_dict, indent=2))
+            else:
+                print(f"=== TrendNotify CTO Inspection: {parsed.product_id} ===")
+                print(f"Phase:             {stat_dict.get('phase', 'unknown')}")
+                print(f"Mode:              {stat_dict.get('mode', 'unknown')}")
+                if stat_dict.get("deployed_version"):
+                    print(f"Deployment URL:    {stat_dict.get('deployed_version')}")
+                if "manifest" in stat_dict:
+                    m = stat_dict["manifest"]
+                    print(f"Tech Stack:        {m.get('tech_stack')}")
+                    print(f"Structure Valid:   {'PASSED' if m.get('validation_passed') else 'FAILED'}")
+                print("\nDetailed Execution State:")
+                print(json.dumps(stat_dict, indent=2))
             return 0
 
     except Exception as err:

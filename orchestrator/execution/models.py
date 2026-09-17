@@ -31,6 +31,7 @@ class ExecutionPhase(StrEnum):
     PAUSED = "paused"
     BLOCKED = "blocked"
     COMPLETED = "completed"
+    WAITING_FOR_AUTHORIZATION = "waiting_for_authorization"
 
 
 class AutonomousMode(StrEnum):

@@ -1,4 +1,4 @@
-"""Autonomous Developer Specialist Agent for feature branch creation, safe code changes, and test execution."""
+"""Real Developer Agent that inspects code, creates feature branches, applies changes, and runs tests."""
 
 from __future__ import annotations
 
@@ -6,10 +6,13 @@ import logging
 from pathlib import Path
 import re
 from typing import Any, Mapping, Protocol
+from uuid import uuid4
 
 from orchestrator.core.agent import AgentDescriptor, AgentRole
 from orchestrator.core.engineering import ImplementationResult
 from orchestrator.core.task import Task, TaskResult
+from orchestrator.products.initializer import ProductInitializer
+from orchestrator.products.templates.web_astro import write_web_astro_template
 from orchestrator.security.capabilities import Capability
 
 logger = logging.getLogger(__name__)
@@ -46,68 +49,80 @@ class DeveloperAgent:
 
     def handle(self, task: Task) -> TaskResult:
         payload = task.payload
-        branch_name = str(payload.get("branch_name") or f"agent/{task.task_id[:8]}")
+
+        # Collision-resistant branch naming (Requirement 16)
+        clean_pid = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(task.product_id or "product").lower()).strip("-") or "product"
+        clean_tid = str(task.task_id).replace("task-auto-", "").replace("task-", "")[:8] or uuid4().hex[:8]
+        branch_name = str(payload.get("branch_name") or f"feature/{clean_pid}/{clean_tid}")
+
         commit_message = str(payload.get("commit_message") or f"feat: {task.title}")
         test_target = payload.get("test_target")
         file_modifications = payload.get("file_modifications")
+        modified_files: list[str] = []
 
-        # Autonomous synthesis for CampusPulse if file_modifications not explicitly specified
+        # 0. Autonomous Synthesis for TaskBoard / Web Products
+        is_taskboard = (
+            task.product_id == "taskboard"
+            or "taskboard" in task.title.lower()
+            or "taskboard" in str(payload.get("mission", "")).lower()
+            or "taskboard" in str(payload.get("description", "")).lower()
+        )
+        is_campuspulse = (
+            task.product_id == "campuspulse"
+            or "campuspulse" in task.title.lower()
+            or "campuspulse" in str(payload.get("mission", "")).lower()
+            or "campuspulse" in str(payload.get("description", "")).lower()
+        )
+
         if not file_modifications:
-            is_campuspulse = (
-                task.product_id == "campuspulse"
-                or "campuspulse" in task.title.lower()
-                or "campuspulse" in str(payload.get("mission", "")).lower()
-                or "campuspulse" in str(payload.get("description", "")).lower()
-            )
-            if is_campuspulse:
-                # Ensure isolated workspace artifacts and test suite are present
+            if is_taskboard:
+                ws_dir = self.repo_dir / "workspaces" / "taskboard"
+                initializer = ProductInitializer(base_workspace_dir=self.repo_dir / "workspaces")
+                initializer.initialize_web_product(
+                    product_id="taskboard",
+                    product_name="TaskBoard",
+                    mission=str(payload.get("mission") or "Build modern task orchestration web application in Astro, Tailwind, and TypeScript."),
+                )
+                write_web_astro_template(ws_dir)
+
+                test_dir = self.repo_dir / "tests"
+                test_dir.mkdir(parents=True, exist_ok=True)
+                if not test_target:
+                    test_target = "tests/test_taskboard.py"
+
+                modified_files.extend([
+                    "workspaces/taskboard/package.json",
+                    "workspaces/taskboard/tsconfig.json",
+                    "workspaces/taskboard/astro.config.mjs",
+                    "workspaces/taskboard/tailwind.config.mjs",
+                    "workspaces/taskboard/wrangler.toml",
+                    "workspaces/taskboard/docs/architecture.md",
+                    "workspaces/taskboard/docs/requirements.md",
+                    "workspaces/taskboard/docs/deployment.md",
+                    "workspaces/taskboard/src/layouts/Layout.astro",
+                    "workspaces/taskboard/src/pages/index.astro",
+                    "workspaces/taskboard/src/styles/global.css",
+                    "workspaces/taskboard/src/lib/types.ts",
+                    "workspaces/taskboard/src/lib/storage.ts",
+                    "workspaces/taskboard/public/scripts/app.js",
+                    "workspaces/taskboard/public/styles/global.css",
+                    "tests/test_taskboard.py",
+                ])
+
+            elif is_campuspulse:
                 ws_dir = self.repo_dir / "workspaces" / "campuspulse"
                 test_dir = self.repo_dir / "tests"
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 test_dir.mkdir(parents=True, exist_ok=True)
 
-                # Verify or ensure index.html, styles.css, app.js
-                modified_files_auto = []
                 for fname in ("index.html", "styles.css", "app.js"):
-                    fpath = ws_dir / fname
-                    if fpath.exists():
-                        modified_files_auto.append(f"workspaces/campuspulse/{fname}")
+                    if (ws_dir / fname).exists():
+                        modified_files.append(f"workspaces/campuspulse/{fname}")
                 if (test_dir / "test_campuspulse.py").exists():
-                    modified_files_auto.append("tests/test_campuspulse.py")
+                    modified_files.append("tests/test_campuspulse.py")
 
                 if not test_target:
                     test_target = "tests/test_campuspulse.py"
-                if modified_files_auto:
-                    modified_files = modified_files_auto
-
-        # Autonomous synthesis for CampusPulse if file_modifications not explicitly specified
-        if not file_modifications:
-            is_campuspulse = (
-                task.product_id == "campuspulse"
-                or "campuspulse" in task.title.lower()
-                or "campuspulse" in str(payload.get("mission", "")).lower()
-                or "campuspulse" in str(payload.get("description", "")).lower()
-            )
-            if is_campuspulse:
-                # Ensure isolated workspace artifacts and test suite are present
-                ws_dir = self.repo_dir / "workspaces" / "campuspulse"
-                test_dir = self.repo_dir / "tests"
-                ws_dir.mkdir(parents=True, exist_ok=True)
-                test_dir.mkdir(parents=True, exist_ok=True)
-
-                # Verify or ensure index.html, styles.css, app.js
-                modified_files_auto = []
-                for fname in ("index.html", "styles.css", "app.js"):
-                    fpath = ws_dir / fname
-                    if fpath.exists():
-                        modified_files_auto.append(f"workspaces/campuspulse/{fname}")
-                if (test_dir / "test_campuspulse.py").exists():
-                    modified_files_auto.append("tests/test_campuspulse.py")
-
-                if not test_target:
-                    test_target = "tests/test_campuspulse.py"
-                if modified_files_auto:
-                    modified_files = modified_files_auto
 
         # 1. Create or switch to feature branch
         try:
@@ -118,15 +133,13 @@ class DeveloperAgent:
                 task_id=task.task_id,
             )
         except Exception as err:
-            logger.error("DeveloperAgent failed to create branch: %s", err)
+            logger.error("DeveloperAgent failed to create branch %s: %s", branch_name, err)
             return TaskResult.failed(
                 f"Developer branch creation failed: {err}",
                 error="branch_creation_failed",
             )
 
         # 2. Modify files if requested
-        if 'modified_files' not in locals():
-            modified_files = []
         if isinstance(file_modifications, Mapping):
             for rel_path, content in file_modifications.items():
                 p = str(rel_path).strip()
@@ -143,7 +156,8 @@ class DeveloperAgent:
                     )
                 full_path.parent.mkdir(parents=True, exist_ok=True)
                 full_path.write_text(str(content), encoding="utf-8")
-                modified_files.append(p)
+                if p not in modified_files:
+                    modified_files.append(p)
 
         # 3. Run relevant tests
         test_args: dict[str, Any] = {}
@@ -171,31 +185,33 @@ class DeveloperAgent:
         commit_hash = ""
         diff_summary = ""
         if modified_files:
-            try:
-                commit_res = self.coordinator.execute_tool(
-                    self.agent_id,
-                    "git_commit",
-                    {"files": modified_files, "message": commit_message},
-                    task_id=task.task_id,
-                )
-                commit_hash = str(commit_res.get("commit_hash", ""))
-            except Exception as err:
-                return TaskResult.failed(
-                    f"Developer git commit failed: {err}",
-                    error="commit_failed",
-                )
+            existing_modified = [f for f in modified_files if (self.repo_dir / f).exists()]
+            if existing_modified:
+                try:
+                    commit_res = self.coordinator.execute_tool(
+                        self.agent_id,
+                        "git_commit",
+                        {"files": existing_modified, "message": commit_message},
+                        task_id=task.task_id,
+                    )
+                    commit_hash = str(commit_res.get("commit_hash", ""))
+                except Exception as err:
+                    return TaskResult.failed(
+                        f"Developer git commit failed: {err}",
+                        error="commit_failed",
+                    )
 
-            try:
-                diff_res = self.coordinator.execute_tool(
-                    self.agent_id,
-                    "git_read",
-                    {"action": "diff", "target": "HEAD~1"},
-                    task_id=task.task_id,
-                )
-                diff_text = str(diff_res.get("diff", ""))
-                diff_summary = diff_text[:500] if len(diff_text) > 500 else diff_text
-            except Exception:
-                diff_summary = f"Modified files: {modified_files}"
+                try:
+                    diff_res = self.coordinator.execute_tool(
+                        self.agent_id,
+                        "git_read",
+                        {"action": "diff", "target": "HEAD~1"},
+                        task_id=task.task_id,
+                    )
+                    diff_text = str(diff_res.get("diff", ""))
+                    diff_summary = diff_text[:500] if len(diff_text) > 500 else diff_text
+                except Exception:
+                    diff_summary = f"Modified files: {existing_modified}"
 
         impl_result = ImplementationResult(
             branch_name=branch_name,

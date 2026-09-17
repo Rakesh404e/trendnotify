@@ -228,7 +228,9 @@ class CTOReasoner:
         safe_capabilities = frozenset({
             "github.commit", "github.read", "code.write", "test.run",
             "security.scan", "markdown.report.generate", "web.research",
-            "llm.route", "skill.read", "skill.discover", "knowledge.read"
+            "llm.route", "skill.read", "skill.discover", "knowledge.read",
+            "runtime.create", "runtime.exec", "runtime.install", "runtime.build",
+            "runtime.test", "runtime.logs", "runtime.health", "deployment.cloudflare.preview"
         })
         safe_roles = frozenset({"developer", "qa", "research", "security", "operator", "orchestrator"})
 
@@ -435,7 +437,30 @@ class CTOReasoner:
         research_topics: list[str] = [f"Market analysis and user requirements for {product_name}"]
         engineering_tasks: list[dict[str, Any]] = []
 
-        if "internship" in lower or "student" in lower:
+        if "taskboard" in lower or "astro" in lower or "tailwind" in lower or "web" in lower:
+            capabilities.extend(["github.commit", "code.write", "runtime.build", "runtime.test", "deployment.cloudflare.preview"])
+            research_topics.extend([
+                "Current Astro documentation and recommended project structure",
+                "Official Tailwind CSS integration with Astro",
+                "Strict TypeScript configuration and component design patterns",
+                "Cloudflare Pages preview deployment via Wrangler",
+            ])
+            engineering_tasks.append({
+                "title": "Establish production-style architecture and directory layout for TaskBoard",
+                "role": "developer",
+                "capabilities": ["github.commit", "code.write", "runtime.create"],
+            })
+            engineering_tasks.append({
+                "title": "Implement accessible Astro components, Tailwind styling, and TypeScript storage",
+                "role": "developer",
+                "capabilities": ["github.commit", "code.write", "runtime.build"],
+            })
+            engineering_tasks.append({
+                "title": "Verify TaskBoard unit tests and semantic structure",
+                "role": "qa",
+                "capabilities": ["test.run", "runtime.test"],
+            })
+        elif "internship" in lower or "student" in lower:
             capabilities.extend(["markdown.report.generate", "web.research"])
             research_topics.append("Internship data ingestion feeds and university partnerships")
             engineering_tasks.append({
@@ -489,6 +514,8 @@ class CTOReasoner:
         system_prompt = (
             "You are the Chief Technology Officer (CTO) of TrendNotify, an enterprise autonomous AI platform. "
             "Your task is to decompose high-level user product requests into a structured, machine-readable JSON execution plan.\n"
+            "For modern web products, establish the preferred stack: Astro (framework), Tailwind CSS (styling), TypeScript (strict language), and Cloudflare preview deployment via Wrangler.\n"
+            "Enforce Architecture First -> Structure Second -> Implementation Third.\n"
             "Respond ONLY with a valid JSON object matching this exact schema:\n"
             "{\n"
             '  "product_name": "Product Name",\n'
@@ -505,7 +532,7 @@ class CTOReasoner:
             "}\n"
             "INSTRUCTIONS:\n"
             "1. Output ONLY the JSON object. Do not include markdown fences, preambles, or conversational commentary.\n"
-            "2. Engineering tasks must use roles ('developer', 'qa', 'research', 'security') and safe capabilities ('github.commit', 'github.read', 'code.write', 'test.run', 'security.scan')."
+            "2. Engineering tasks must use roles ('developer', 'qa', 'research', 'security') and safe capabilities ('github.commit', 'github.read', 'code.write', 'test.run', 'security.scan', 'runtime.build', 'deployment.cloudflare.preview')."
         )
 
         user_prompt = (

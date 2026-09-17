@@ -43,8 +43,15 @@ class QAAgent:
     def handle(self, task: Task) -> TaskResult:
         payload = task.payload
         test_target = payload.get("test_target")
-        if not test_target and ("campuspulse" in str(task.product_id).lower() or "campuspulse" in task.title.lower()):
-            test_target = "tests/test_campuspulse.py"
+        if not test_target:
+            pid_str = str(task.product_id or "").lower()
+            title_str = task.title.lower()
+            desc_str = str(payload.get("mission", "")).lower() + " " + str(payload.get("description", "")).lower()
+            if "taskboard" in pid_str or "taskboard" in title_str or "taskboard" in desc_str:
+                test_target = "tests/test_taskboard.py"
+            elif "campuspulse" in pid_str or "campuspulse" in title_str or "campuspulse" in desc_str:
+                test_target = "tests/test_campuspulse.py"
+
         test_args: dict[str, Any] = {}
         if test_target:
             test_args["test_target"] = str(test_target)
@@ -124,6 +131,7 @@ def create_qa_agent(
             Capability.GITHUB_READ,
             "test.run",
             Capability.LLM_ROUTE,
+            Capability.RUNTIME_TEST,
         }),
         display_name="TrendNotify QA Specialist",
     )

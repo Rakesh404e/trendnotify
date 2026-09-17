@@ -13,7 +13,7 @@ from orchestrator.tools.tool_registry import ToolDefinition, ToolRegistry
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_BRANCH_PREFIXES = ("agent/", "feat/", "fix/", "test/")
+ALLOWED_BRANCH_PREFIXES = ("agent/", "feature/", "feat/", "fix/", "test/")
 FORBIDDEN_BRANCHES = ("main", "master", "HEAD", "origin/main", "origin/master")
 SENSITIVE_FILES = (".env", ".omniroute", "secrets.json", "id_rsa", "id_ed25519")
 
@@ -43,44 +43,34 @@ class GitReadTool:
         self.repo_dir = Path(repo_dir).resolve()
 
     def __call__(self, arguments: Mapping[str, object]) -> Mapping[str, object]:
-        action = str(arguments.get("action", "status"))
+        action = str(arguments.get("action", "status")).lower()
 
         if action == "status":
             res = subprocess.run(
-                ["git", "status", "--porcelain"],
+                ["git", "status", "--short"],
                 cwd=self.repo_dir,
                 capture_output=True,
                 text=True,
                 check=False,
             )
             branch = _get_current_branch(self.repo_dir)
-            return {
-                "action": "status",
-                "branch": branch,
-                "status": res.stdout,
-                "clean": len(res.stdout.strip()) == 0,
-            }
-
-        elif action == "current_branch":
-            branch = _get_current_branch(self.repo_dir)
-            return {"action": "current_branch", "branch": branch}
+            return {"action": "status", "branch": branch, "status": res.stdout}
 
         elif action == "diff":
             target = str(arguments.get("target", "HEAD"))
-            args = ["git", "diff"]
-            if target != "HEAD":
-                args.append(target)
+            target = re.sub(r"[^a-zA-Z0-9_.~^-]", "", target)
             res = subprocess.run(
-                args,
+                ["git", "diff", target],
                 cwd=self.repo_dir,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            return {"action": "diff", "diff": res.stdout}
+            return {"action": "diff", "target": target, "diff": res.stdout}
 
         elif action == "log":
-            count = min(int(arguments.get("count", 5)), 20)
+            count = int(arguments.get("count", 5))
+            count = min(max(count, 1), 20)
             res = subprocess.run(
                 ["git", "log", f"-n{count}", "--oneline"],
                 cwd=self.repo_dir,
@@ -271,7 +261,7 @@ def register_git_tools(registry: ToolRegistry, repo_dir: Path | str) -> None:
         ToolDefinition(
             name="git_create_branch",
             capability=Capability.GITHUB_CREATE_BRANCH.value,
-            description="Safely create isolated feature branches (agent/*, feat/*, fix/*)",
+            description="Safely create isolated feature branches (agent/*, feature/*, feat/*, fix/*)",
             handler=GitCreateBranchTool(path),
         )
     )

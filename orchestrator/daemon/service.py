@@ -44,7 +44,6 @@ from orchestrator.scheduler.adaptive import AdaptiveSourceScheduler
 from orchestrator.telemetry.alerts import OperationalAlertManager
 from orchestrator.telemetry.health import RuntimeHealthMonitor
 from orchestrator.tools.llm_router import create_llm_router_tool
-from orchestrator.tools.git_tools import register_git_tools
 from orchestrator.tools.tool_registry import ToolRegistry
 from orchestrator.trends.detector import TrendDetector
 from orchestrator.trends.filter import DeterministicTopicFilter
@@ -149,6 +148,7 @@ class TrendNotifyRuntime:
         from orchestrator.execution.manager import AutonomousExecutionManager
         from orchestrator.delivery.deployer import SafeDeploymentPipeline, LocalGitDeploymentExecutor
         from orchestrator.delivery.models import DeploymentConfig, Environment
+        from orchestrator.deployment.cloudflare import CloudflarePreviewDeployer
 
         self.product_repo = SQLiteProductRepository(self.db)
         self.execution_repo = SQLiteExecutionStateRepository(self.db)
@@ -166,6 +166,8 @@ class TrendNotifyRuntime:
             ),
         )
 
+        self.cloudflare_deployer = CloudflarePreviewDeployer(credential_broker=self.credential_broker)
+
         self.execution_manager = AutonomousExecutionManager(
             policy_engine=self.policy,
             audit_logger=self.audit_logger,
@@ -174,11 +176,11 @@ class TrendNotifyRuntime:
             orchestrator=self.orchestrator,
             execution_repo=self.execution_repo,
             deployment_pipeline=self.deployment_pipeline,
+            cloudflare_deployer=self.cloudflare_deployer,
             acquisition_service=self.acquisition_service,
         )
 
         self.tool_registry.register(create_llm_router_tool())
-        register_git_tools(self.tool_registry, self.repo_dir)
         research_desc, self.research_agent = create_research_agent(
             self.orchestrator,
             agent_id="researcher-daemon",
