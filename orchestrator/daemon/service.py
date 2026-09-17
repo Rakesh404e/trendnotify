@@ -166,7 +166,17 @@ class TrendNotifyRuntime:
             ),
         )
 
-        self.cloudflare_deployer = CloudflarePreviewDeployer(credential_broker=self.credential_broker)
+        from orchestrator.browser.driver import PlaywrightBrowserDriver
+        from orchestrator.browser.qa_engine import BrowserQAEngine
+        from orchestrator.daemon.loop_products import AutonomousProductLoop
+
+        self.browser_driver = PlaywrightBrowserDriver()
+        self.browser_qa_engine = BrowserQAEngine(driver=self.browser_driver)
+
+        self.cloudflare_deployer = CloudflarePreviewDeployer(
+            credential_broker=self.credential_broker,
+            browser_qa_engine=self.browser_qa_engine,
+        )
 
         self.execution_manager = AutonomousExecutionManager(
             policy_engine=self.policy,
@@ -178,6 +188,18 @@ class TrendNotifyRuntime:
             deployment_pipeline=self.deployment_pipeline,
             cloudflare_deployer=self.cloudflare_deployer,
             acquisition_service=self.acquisition_service,
+            browser_qa_engine=self.browser_qa_engine,
+        )
+
+        self.product_loop = AutonomousProductLoop(
+            execution_manager=self.execution_manager,
+            product_repo=self.product_repo,
+            execution_repo=self.execution_repo,
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+            tick_interval=15.0,
+            cooldown_seconds=30.0,
+            max_cycles_per_product=10,
         )
 
         self.tool_registry.register(create_llm_router_tool())
@@ -308,6 +330,11 @@ class TrendNotifyRuntime:
             self.stop_event.wait(30.0)
         logger.info("Telemetry thread stopped.")
 
+    def _product_thread_main(self) -> None:
+        logger.info("AutonomousProductLoop thread started.")
+        self.product_loop.run_continuous(stop_event=self.stop_event, tick_interval=15.0)
+        logger.info("AutonomousProductLoop thread stopped.")
+
     def start(self) -> None:
         logger.info("Starting TrendNotifyRuntime service components...")
         self.setup_signal_handlers()
@@ -319,8 +346,9 @@ class TrendNotifyRuntime:
         w_thread = threading.Thread(target=self._worker_thread_main, name="WorkerThread", daemon=True)
         d_thread = threading.Thread(target=self._delivery_thread_main, name="DeliveryThread", daemon=True)
         t_thread = threading.Thread(target=self._telemetry_thread_main, name="TelemetryThread", daemon=True)
+        p_thread = threading.Thread(target=self._product_thread_main, name="ProductLoopThread", daemon=True)
 
-        self._threads = [w_thread, d_thread, t_thread]
+        self._threads = [w_thread, d_thread, t_thread, p_thread]
         for th in self._threads:
             th.start()
 
