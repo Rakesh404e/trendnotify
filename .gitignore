@@ -15,3 +15,5 @@ data/
 logs/
 *.log
 .wrangler/
+node_modules/
+artifacts/

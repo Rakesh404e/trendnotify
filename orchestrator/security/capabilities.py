@@ -81,6 +81,19 @@ class Capability(StrEnum):
     RUNTIME_HEALTH = "runtime.health"
     DEPLOYMENT_CLOUDFLARE_PREVIEW = "deployment.cloudflare.preview"
 
+    # Phase 18: Controlled Browser Automation & Post-Deployment QA
+    BROWSER_OPEN = "browser.open"
+    BROWSER_NAVIGATE = "browser.navigate"
+    BROWSER_CLICK = "browser.click"
+    BROWSER_TYPE = "browser.type"
+    BROWSER_SELECT = "browser.select"
+    BROWSER_SCROLL = "browser.scroll"
+    BROWSER_SCREENSHOT = "browser.screenshot"
+    BROWSER_CONSOLE = "browser.console"
+    BROWSER_NETWORK = "browser.network"
+    BROWSER_INSPECT = "browser.inspect"
+    BROWSER_CLOSE = "browser.close"
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):
