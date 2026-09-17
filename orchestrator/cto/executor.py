@@ -186,7 +186,8 @@ class CTOExecutor:
         ]
 
         # 4.5. Reason on objective via OmniRoute if reasoner is available
-        if self.reasoner and hasattr(self.reasoner, "reason_on_objective"):
+        decomp = getattr(cto_req, "decomposition_plan", None)
+        if not decomp and self.reasoner and hasattr(self.reasoner, "reason_on_objective"):
             try:
                 decomp = self.reasoner.reason_on_objective(
                     cto_req.mission,
@@ -194,25 +195,26 @@ class CTOExecutor:
                     cto_req.workspace_id,
                     actor_id=actor_id,
                 )
-                if decomp:
-                    decisions.append({
-                        "decision": "Objective Decomposed via OmniRoute",
-                        "rationale": decomp.strategy_rationale,
-                        "evidence": f"Capabilities: {', '.join(decomp.capabilities_required[:4])}, Tasks: {len(decomp.engineering_tasks)}",
-                        "risk_assessment": decomp.risk_assessment,
-                    })
-                    self.audit_logger.record(
-                        actor_id=actor_id,
-                        action="cto.reasoning_completed",
-                        result="succeeded",
-                        metadata={
-                            "product_id": cto_req.product_id,
-                            "capabilities_required": list(decomp.capabilities_required),
-                            "tasks_count": len(decomp.engineering_tasks),
-                        },
-                    )
             except Exception as r_err:
                 logger.warning("CTO reasoner encountered error: %s", r_err)
+
+        if decomp:
+            decisions.append({
+                "decision": "Objective Decomposed via OmniRoute",
+                "rationale": decomp.strategy_rationale,
+                "evidence": f"Capabilities: {', '.join(decomp.capabilities_required[:4])}, Tasks: {len(decomp.engineering_tasks)}",
+                "risk_assessment": decomp.risk_assessment,
+            })
+            self.audit_logger.record(
+                actor_id=actor_id,
+                action="cto.reasoning_completed",
+                result="succeeded",
+                metadata={
+                    "product_id": cto_req.product_id,
+                    "capabilities_required": list(decomp.capabilities_required),
+                    "tasks_count": len(decomp.engineering_tasks),
+                },
+            )
 
         # 5. For SUPERVISED and AUTONOMOUS modes, execute autonomous cycle
         if mode_enum in (AutonomousMode.SUPERVISED, AutonomousMode.AUTONOMOUS):
@@ -619,7 +621,7 @@ class CTOExecutor:
             "deployed_version": state.deployed_version if state else "none",
             "latest_measurements": [m.to_dict() for m in measurements],
             "improvement_findings": [f.to_dict() for f in findings],
-            "blacklisted_failed_strategies": [s.strategy for s in failed_strategies],
+            "blacklisted_failed_strategies": [getattr(s, "approach", getattr(s, "strategy", str(s))) for s in failed_strategies],
         }
 
         decisions: list[dict[str, Any]] = [

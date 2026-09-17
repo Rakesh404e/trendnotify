@@ -64,6 +64,8 @@ def create_llm_router_handler(
             payload["temperature"] = float(arguments["temperature"])
         if "max_tokens" in arguments and arguments["max_tokens"] is not None:
             payload["max_tokens"] = int(arguments["max_tokens"])
+        if "response_format" in arguments and arguments["response_format"] is not None:
+            payload["response_format"] = arguments["response_format"]
 
         extra_headers: dict[str, str] = {}
         if "auth_token" in arguments and arguments["auth_token"]:

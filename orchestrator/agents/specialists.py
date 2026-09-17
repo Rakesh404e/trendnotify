@@ -20,9 +20,9 @@ class SpecialistStubAgent:
     """Foundational agent handler returning controlled, non-fake results for Phase 5 and dynamic skill executions."""
 
     STATIC_CAPABILITIES: dict[AgentRole, frozenset[str]] = {
-        AgentRole.DEVELOPER: frozenset({"github.read", "github.create_branch", "github.create_pr"}),
-        AgentRole.QA: frozenset({"github.read"}),
-        AgentRole.SECURITY: frozenset({"aws.read", "secrets.read"}),
+        AgentRole.DEVELOPER: frozenset({"github.read", "github.create_branch", "github.create_pr", "github.commit", "llm.route", "code.write"}),
+        AgentRole.QA: frozenset({"github.read", "test.run", "llm.route"}),
+        AgentRole.SECURITY: frozenset({"aws.read", "secrets.read", "security.scan", "llm.route"}),
         AgentRole.UI_UX: frozenset(),
         AgentRole.DEVOPS: frozenset({"aws.read", "aws.deploy", "docker.manage"}),
         AgentRole.GROWTH: frozenset(),

@@ -116,6 +116,7 @@ class CTORequest:
     deployment_policy: str = "staging"
     operating_mode: CTOOperatingMode | AutonomousMode = CTOOperatingMode.SUPERVISED
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    decomposition_plan: Any | None = None
 
     def __post_init__(self) -> None:
         if not self.mission:

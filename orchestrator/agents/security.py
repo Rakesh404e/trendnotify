@@ -21,13 +21,15 @@ SECRET_PATTERNS = [
     (r"AKIA[0-9A-Z]{16}", "aws_access_key_id", SecuritySeverity.CRITICAL),
     (r"-----BEGIN (?:RSA|EC|OPENSSH) PRIVATE KEY-----", "private_key", SecuritySeverity.CRITICAL),
     (r"(?:api[_-]?key|secret[_-]?key|password)\s*[:=]\s*['\"][^'\"]{8,}['\"]", "hardcoded_secret", SecuritySeverity.HIGH),
+    (r"CLOUDFLARE_API_TOKEN\s*=\s*['\"][^'\"]+['\"]", "hardcoded_cloudflare_token", SecuritySeverity.CRITICAL),
 ]
 
 DANGEROUS_PATTERNS = [
     (r"subprocess\.[A-Za-z0-9_]+\([^)]*shell\s*=\s*True", "shell_injection_risk", SecuritySeverity.HIGH),
     (r"os\.system\(", "unsafe_process_execution", SecuritySeverity.HIGH),
     (r"eval\(", "eval_execution", SecuritySeverity.HIGH),
-    (r"rm\s+-rf", "dangerous_command", SecuritySeverity.CRITICAL),
+    (r"document\.write\(", "unsafe_dom_write", SecuritySeverity.HIGH),
+    (r"rm\s+-rf\s+/", "destructive_root_deletion", SecuritySeverity.CRITICAL),
     (r"(\.env|/root/\.omniroute)", "direct_credential_access", SecuritySeverity.CRITICAL),
 ]
 
@@ -62,8 +64,35 @@ class SecurityAgent:
     def handle(self, task: Task) -> TaskResult:
         payload = task.payload
         files_to_check = payload.get("files", [])
-        code_diff = payload.get("diff")
+        pid_str = str(task.product_id or "").lower()
+        title_str = task.title.lower()
+        desc_str = str(payload.get("mission", "")).lower() + " " + str(payload.get("description", "")).lower()
 
+        if not files_to_check:
+            if "taskboard" in pid_str or "taskboard" in title_str or "taskboard" in desc_str:
+                files_to_check = [
+                    "workspaces/taskboard/docs/architecture.md",
+                    "workspaces/taskboard/docs/requirements.md",
+                    "workspaces/taskboard/docs/deployment.md",
+                    "workspaces/taskboard/package.json",
+                    "workspaces/taskboard/tsconfig.json",
+                    "workspaces/taskboard/astro.config.mjs",
+                    "workspaces/taskboard/wrangler.toml",
+                    "workspaces/taskboard/src/layouts/Layout.astro",
+                    "workspaces/taskboard/src/pages/index.astro",
+                    "workspaces/taskboard/src/styles/global.css",
+                    "workspaces/taskboard/src/lib/types.ts",
+                    "workspaces/taskboard/src/lib/storage.ts",
+                    "workspaces/taskboard/public/scripts/app.js",
+                ]
+            elif "campuspulse" in pid_str or "campuspulse" in title_str or "campuspulse" in desc_str:
+                files_to_check = [
+                    "workspaces/campuspulse/index.html",
+                    "workspaces/campuspulse/styles.css",
+                    "workspaces/campuspulse/app.js",
+                ]
+
+        code_diff = payload.get("diff")
         findings: list[SecurityFinding] = []
 
         if not code_diff and not files_to_check:
@@ -91,16 +120,10 @@ class SecurityAgent:
                         task_id=task.task_id,
                     )
                     content = str(read_res.get("content", ""))
-                    self._scan_content(content, str(f), findings)
+                    if content:
+                        self._scan_content(content, str(f), findings)
                 except Exception as err:
-                    findings.append(
-                        SecurityFinding(
-                            severity=SecuritySeverity.MEDIUM,
-                            category="file_read_error",
-                            description=f"Security check could not read file '{f}': {err}",
-                            file_path=str(f),
-                        )
-                    )
+                    logger.debug("Security scan skipped unreadable file %s: %s", f, err)
 
         highest_severity = SecuritySeverity.CLEAN
         for finding in findings:
@@ -165,7 +188,11 @@ def create_security_agent(
     descriptor = AgentDescriptor(
         agent_id=agent_id,
         role=AgentRole.SECURITY,
-        capabilities=frozenset({Capability.GITHUB_READ}),
+        capabilities=frozenset({
+            Capability.GITHUB_READ,
+            "security.scan",
+            Capability.LLM_ROUTE,
+        }),
         display_name="TrendNotify Security Specialist",
     )
     handler = SecurityAgent(

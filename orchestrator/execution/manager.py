@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import logging
+from pathlib import Path
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from orchestrator.core.policy import PolicyEngine
 from orchestrator.core.task import Task, TaskStatus
 from orchestrator.delivery.deployer import SafeDeploymentPipeline
 from orchestrator.delivery.models import Environment
+from orchestrator.deployment.cloudflare import CloudflareDeploymentStatus, CloudflarePreviewDeployer
 from orchestrator.execution.learning import ContinuousImprovementEngine
 from orchestrator.execution.measurement import ProductMeasurementEngine
 from orchestrator.execution.models import (
@@ -61,6 +63,7 @@ class AutonomousExecutionManager:
         task_generator: AutonomousTaskGenerator | None = None,
         reviewer: AutonomousReviewer | None = None,
         deployment_pipeline: SafeDeploymentPipeline | None = None,
+        cloudflare_deployer: CloudflarePreviewDeployer | None = None,
         measurement_engine: ProductMeasurementEngine | None = None,
         improvement_engine: ContinuousImprovementEngine | None = None,
         acquisition_service: Any | None = None,
@@ -79,6 +82,7 @@ class AutonomousExecutionManager:
         self.task_generator = task_generator or AutonomousTaskGenerator()
         self.reviewer = reviewer or AutonomousReviewer()
         self.deployment_pipeline = deployment_pipeline
+        self.cloudflare_deployer = cloudflare_deployer
         self.measurement_engine = measurement_engine or ProductMeasurementEngine()
         self.improvement_engine = improvement_engine or ContinuousImprovementEngine(execution_repo=self.execution_repo, audit_logger=self.audit_logger)
         self.acquisition_service = acquisition_service
@@ -468,7 +472,8 @@ class AutonomousExecutionManager:
         state = state.transition(ExecutionPhase.DEPLOYMENT_GATE)
         self.execution_repo.save_execution_state(state)
 
-        if review.deployment_ready and self.deployment_pipeline:
+        cf_record = None
+        if review.deployment_ready and (self.deployment_pipeline or self.cloudflare_deployer):
             # Respect Operating Mode: SUPERVISED requires explicit approval
             if state.mode == AutonomousMode.SUPERVISED:
                 logger.info("Supervised mode: pausing before deployment of %s for human approval", executed_task.task_id)
@@ -489,38 +494,103 @@ class AutonomousExecutionManager:
                 task_id=executed_task.task_id,
                 metadata={"product_id": product_id},
             )
-            try:
-                # Commit SHA from evidence or HEAD
-                commit_sha = executed_task.payload.get("commit_sha") or "HEAD"
-                deployment_record = self.deployment_pipeline.deploy(
-                    commit_sha=commit_sha,
-                    actor_id=actor_id,
-                    actor_role=actor_role,
-                    environment=Environment.PRODUCTION if state.objective.deployment_policy == "production" else Environment.STAGING,
-                    qa_result=qa_result,
-                    security_result=security_result,
-                    task_id=executed_task.task_id,
-                    metadata={"product_id": product_id, "workspace_id": workspace_id},
-                )
-                self.audit_logger.record(
-                    actor_id=actor_id,
-                    action="deployment.completed",
-                    result="succeeded",
-                    task_id=executed_task.task_id,
-                    metadata={"product_id": product_id, "deployment_id": deployment_record.deployment_id},
-                )
-            except Exception as dep_err:
-                logger.warning("Deployment failed or gated: %s", dep_err)
-                self.audit_logger.record(
-                    actor_id=actor_id,
-                    action="deployment.failed",
-                    result="failed",
-                    task_id=executed_task.task_id,
-                    metadata={"product_id": product_id, "error": str(dep_err)},
-                )
+
+            commit_sha = executed_task.payload.get("commit_sha") or "HEAD"
+
+            # Execute Cloudflare Preview Deployment if available and applicable
+            ws_dir = Path("workspaces") / product_id
+            if self.cloudflare_deployer and (ws_dir / "wrangler.toml").is_file():
+                try:
+                    cf_record = self.cloudflare_deployer.deploy_preview(
+                        product_id=product_id,
+                        workspace_dir=ws_dir,
+                        workspace_id=workspace_id,
+                        execution_id=state.state_id,
+                        commit_sha=commit_sha,
+                    )
+                    if cf_record.status == CloudflareDeploymentStatus.WAITING_FOR_AUTHORIZATION:
+                        self.audit_logger.record(
+                            actor_id=actor_id,
+                            action="deployment.cloudflare.waiting_for_authorization",
+                            result="waiting_for_authorization",
+                            task_id=executed_task.task_id,
+                            metadata={"product_id": product_id, "reason": cf_record.error_message},
+                        )
+                        state = state.transition(
+                            ExecutionPhase.WAITING_FOR_AUTHORIZATION,
+                            recent_decisions=state.recent_decisions + ({
+                                "action": "cloudflare_preview_waiting_for_authorization",
+                                "details": cf_record.error_message,
+                            },),
+                        )
+                        self.execution_repo.save_execution_state(state)
+                    else:
+                        self.audit_logger.record(
+                            actor_id=actor_id,
+                            action="deployment.cloudflare.preview",
+                            result=cf_record.status.value,
+                            task_id=executed_task.task_id,
+                            metadata={
+                                "product_id": product_id,
+                                "deployment_id": cf_record.deployment_id,
+                                "deployment_url": cf_record.deployment_url,
+                                "status": cf_record.status.value,
+                            },
+                        )
+                except Exception as cf_err:
+                    logger.warning("Cloudflare preview deploy error: %s", cf_err)
+
+            if self.deployment_pipeline:
+                try:
+                    deployment_record = self.deployment_pipeline.deploy(
+                        commit_sha=commit_sha,
+                        actor_id=actor_id,
+                        actor_role=actor_role,
+                        environment=Environment.PRODUCTION if state.objective.deployment_policy == "production" else Environment.STAGING,
+                        qa_result=qa_result,
+                        security_result=security_result,
+                        task_id=executed_task.task_id,
+                        metadata={"product_id": product_id, "workspace_id": workspace_id},
+                    )
+                    self.audit_logger.record(
+                        actor_id=actor_id,
+                        action="deployment.completed",
+                        result="succeeded",
+                        task_id=executed_task.task_id,
+                        metadata={"product_id": product_id, "deployment_id": deployment_record.deployment_id},
+                    )
+                except Exception as dep_err:
+                    logger.warning("Deployment failed or gated: %s", dep_err)
+                    self.audit_logger.record(
+                        actor_id=actor_id,
+                        action="deployment.failed",
+                        result="failed",
+                        task_id=executed_task.task_id,
+                        metadata={"product_id": product_id, "error": str(dep_err)},
+                    )
 
         # 14. VERIFICATION
-        state = state.transition(ExecutionPhase.VERIFY)
+        verification_items: list[dict[str, Any]] = []
+        if cf_record and cf_record.verification:
+            verification_items.append(cf_record.verification.to_dict())
+        elif cf_record and cf_record.deployment_url:
+            verification_items.append({
+                "verified": cf_record.status == CloudflareDeploymentStatus.VERIFIED,
+                "url": cf_record.deployment_url,
+                "status": cf_record.status.value,
+            })
+
+        deployed_ver = None
+        if cf_record and cf_record.deployment_url:
+            deployed_ver = cf_record.deployment_url
+        elif deployment_record:
+            deployed_ver = deployment_record.deployment_id
+
+        state = state.transition(
+            ExecutionPhase.VERIFY,
+            deployed_version=deployed_ver,
+            verification_results=tuple(verification_items) if verification_items else state.verification_results,
+        )
         self.execution_repo.save_execution_state(state)
         health_check = None
         if self.deployment_pipeline:
@@ -529,7 +599,7 @@ class AutonomousExecutionManager:
             actor_id=actor_id,
             action="verification.completed",
             result="healthy" if (health_check is None or getattr(health_check, "healthy", True)) else "unhealthy",
-            metadata={"product_id": product_id},
+            metadata={"product_id": product_id, "deployed_version": deployed_ver},
         )
 
         # 15. MEASURE
