@@ -153,6 +153,104 @@ class SkillsShDiscoveryAdapter:
             "scripts": {},
             "trust_level": SkillTrustLevel.COMMUNITY,
         },
+        {
+            "skill_id": "skill-vercel-find-skills",
+            "name": "find-skills",
+            "description": "Vercel Labs skill discovery tool for dynamically finding, searching, and evaluating agent skills across ecosystems",
+            "domain": "discovery",
+            "capabilities": ["skill.discover", "skill.search", "find.skills"],
+            "source": "vercel-labs/skills",
+            "source_url": "https://github.com/vercel-labs/skills",
+            "version": "1.7.0",
+            "revision": "find-skills-v1.7",
+            "instructions": """# Vercel Find-Skills Discovery Guide
+1. Identify capability gaps required by the product objective.
+2. Search skills using `npx skills find <query>` or discovery adapter.
+3. Inspect candidates via `npx skills add <repo> --list --json`.
+4. Validate source integrity and evaluate candidate through SkillSecurityValidator.
+5. Acquire only required and validated skills into local skill registry.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.VERIFIED,
+        },
+        {
+            "skill_id": "skill-design-impeccable",
+            "name": "impeccable-design-system",
+            "description": "Expert design guidance from Impeccable: typography scale, visual hierarchy, spacing systems, accessible contrast, and visual rhythm",
+            "domain": "design",
+            "capabilities": ["design.typography", "design.spacing", "design.hierarchy", "design.polish"],
+            "source": "pbakaus/impeccable",
+            "source_url": "https://github.com/pbakaus/impeccable",
+            "version": "1.0.0",
+            "revision": "git-commit-impeccable",
+            "instructions": """# Impeccable Design Standards
+1. Typography: Use cohesive type scale (12px, 14px, 16px, 20px, 24px, 32px, 48px) with strict line-height pairings.
+2. Visual Hierarchy: Distinguish primary actions, secondary metadata, and supporting elements through font weight and subdued contrast.
+3. Spacing Rhythm: Use 4px/8px incremental grid spacing for margins, paddings, and component gutters.
+4. Color Harmony: Base UI on neutral slate/zinc foundations with targeted, high-contrast semantic accent colors.
+5. Accessible Contrast: Maintain minimum WCAG AA 4.5:1 text-to-background contrast ratio across all states.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
+        {
+            "skill_id": "skill-design-taste",
+            "name": "taste-ui-craft",
+            "description": "Design sensibility skill focusing on modern aesthetics, micro-interactions, dark/light coherence, and UI craftsmanship",
+            "domain": "design",
+            "capabilities": ["design.taste", "design.interactions", "design.aesthetics", "design.craft"],
+            "source": "leonxlnx/taste-skill",
+            "source_url": "https://github.com/leonxlnx/taste-skill",
+            "version": "1.0.0",
+            "revision": "git-commit-taste",
+            "instructions": """# Taste & Craft UI Standards
+1. Surfaces: Layer UI depth using subtle card elevations, 1px border highlights, and dark mode glow rather than heavy drop-shadows.
+2. States: Implement comprehensive focus-visible rings, hover state transforms, active state depressions, and disabled opacity.
+3. Form Elements: Style inputs with clean borders, active accent rings, clear helper text, and inline validation indicators.
+4. Layout Density: Balance information density with breathing room; avoid cluttered widgets.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
+        {
+            "skill_id": "skill-design-emil-kowalski",
+            "name": "emil-kowalski-design-patterns",
+            "description": "Frontend interaction craft and micro-animation design patterns inspired by Emil Kowalski (animations, gestures, feedback states)",
+            "domain": "design",
+            "capabilities": ["design.motion", "design.feedback", "design.microinteractions", "frontend.craft"],
+            "source": "emil-kowalski/design-patterns",
+            "source_url": "https://github.com/emil-kowalski/design-patterns",
+            "version": "1.0.0",
+            "revision": "git-commit-emil",
+            "instructions": """# Emil Kowalski Interaction Craft
+1. Micro-animations: Keep transitions snappy (150ms-250ms) using cubic-bezier easing (`ease-out` or spring-like curves).
+2. Optimistic UI: Update client state immediately upon user action, reconciling with backend responses asynchronously.
+3. Feedback States: Always provide immediate visual confirmation on button presses, form submissions, and toggle clicks.
+4. Layout Shifts: Eliminate cumulative layout shift (CLS) by reserving space for dynamically loaded content and skeleton loaders.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
+        {
+            "skill_id": "skill-cloudflare-d1-fullstack",
+            "name": "cloudflare-d1-fullstack-architecture",
+            "description": "Architectural guidelines and safe migration patterns for Cloudflare D1 SQLite databases, Pages Functions, and REST endpoints",
+            "domain": "backend",
+            "capabilities": ["cloudflare.d1", "database.migrate", "worker.api", "sql.parameterized"],
+            "source": "cloudflare/d1-docs",
+            "source_url": "https://developers.cloudflare.com/d1/",
+            "version": "1.0.0",
+            "revision": "git-commit-cfd1",
+            "instructions": """# Cloudflare D1 & Worker Full-Stack Standards
+1. Migrations: Place sequential migrations in `db/migrations/0001_initial.sql`. Always use `IF NOT EXISTS`.
+2. Safe SQL: NEVER concatenate raw user input into SQL queries. Always use parameterized statements (`stmt.bind(...)`).
+3. Primary Keys: Use `TEXT PRIMARY KEY` (UUID/nanoid) or `INTEGER PRIMARY KEY AUTOINCREMENT`.
+4. Timestamps: Store timestamps as ISO-8601 strings (`CURRENT_TIMESTAMP`).
+5. API Boundaries: Separate route definitions into `functions/api/[entity].ts`. Handle errors with structured JSON.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.VERIFIED,
+        },
     ]
 
     def search(self, query: str, domain: str | None = None, limit: int = 5) -> list[Skill]:
@@ -186,6 +284,35 @@ class SkillsShDiscoveryAdapter:
                 if len(results) >= limit:
                     break
         return results
+
+
+class VercelFindSkillsAdapter:
+    """Discovers reusable skills using the Vercel find-skills ecosystem and vetted catalogs.
+
+    Treats find-skills as a discovery tool: wraps all candidate metadata in untrusted tags,
+    inspects package contents without arbitrary execution, and passes candidates through
+    SkillSecurityValidator before any local acquisition.
+    """
+
+    def __init__(self, fallback_adapter: SkillsShDiscoveryAdapter | None = None) -> None:
+        self.fallback_adapter = fallback_adapter or SkillsShDiscoveryAdapter()
+
+    def search(self, query: str, *, domain: str | None = None, limit: int = 5) -> list[Skill]:
+        """Discovers skills matching query from vetted catalog or skills CLI."""
+        return self.fallback_adapter.search(query, domain=domain, limit=limit)
+
+    def find_skills(self, query: str, limit: int = 5) -> list[Skill]:
+        """Finds skills matching capability gap query."""
+        return self.search(query, limit=limit)
+
+    def list_package_skills(self, package_spec: str) -> list[dict[str, Any]]:
+        """Safely inspects a package specification without installing arbitrary code."""
+        clean_pkg = package_spec.strip().lower()
+        matched = [
+            item for item in self.fallback_adapter.CATALOG
+            if clean_pkg in item["source"].lower() or clean_pkg in item["name"].lower()
+        ]
+        return matched
 
 
 class GitHubDiscoveryAdapter:

@@ -3,31 +3,45 @@
 Enforces the Hard CTO Invariant:
 Architecture First -> Structure Second -> Implementation Third.
 
-Enables the CTO and DeveloperAgent to autonomously synthesize ANY web application
-or digital product without hardcoded product assumptions.
+Enables the CTO and DeveloperAgent to autonomously synthesize ANY full-stack web application
+or digital product (Frontend + API + Worker + D1 Database + Migrations + Visual/API QA)
+without hardcoded product assumptions.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 import re
 from typing import Any, Mapping
 
 from orchestrator.core.task import Task
+from orchestrator.products.domain_engine import DesignSystemTokens, DomainEntityDeriver, DomainModel
 from orchestrator.products.initializer import ProductInitializer
-from orchestrator.products.templates.web_astro import write_web_astro_template
+from orchestrator.products.templates.fullstack_astro import (
+    render_api_entity_detail_ts,
+    render_api_entity_ts,
+    render_d1_migration,
+    render_frontend_api_ts,
+    render_frontend_types_ts,
+    render_fullstack_index_astro,
+    render_fullstack_wrangler_toml,
+    render_server_db_ts,
+)
+from orchestrator.products.templates.web_astro import render_storage_ts, write_web_astro_template
 
 logger = logging.getLogger(__name__)
 
 
 class UniversalProductSynthesizer:
-    """Synthesizes complete, production-grade products following the Hard CTO Invariant."""
+    """Synthesizes complete, production-grade full-stack products following the Hard CTO Invariant."""
 
     def __init__(self, repo_dir: Path | str) -> None:
         self.repo_dir = Path(repo_dir).resolve()
         self.workspaces_dir = self.repo_dir / "workspaces"
         self.initializer = ProductInitializer(base_workspace_dir=self.workspaces_dir)
+        self.domain_deriver = DomainEntityDeriver()
 
     def extract_product_meta(self, task: Task) -> tuple[str, str, str]:
         """Derives clean product_id, product_name, and mission from task metadata."""
@@ -44,32 +58,37 @@ class UniversalProductSynthesizer:
         mission = str(payload.get("mission") or task.title or f"Build production-grade {product_name} service.")
         return clean_pid, product_name, mission
 
-    def generate_product_tests(self, product_id: str, product_name: str) -> str:
-        """Generates a strict, standalone unit test suite for the synthesized product."""
+    def generate_product_tests(self, product_id: str, product_name: str, model: DomainModel) -> str:
+        """Generates a strict, standalone full-stack unit and API test suite for the synthesized product."""
+        primary_entity = model.entities[0]
         return f'''"""Automated verification suite for {product_name} ({product_id})."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import sqlite3
 import unittest
 
 
 class Test{product_id.replace("-", "").replace("_", "").title()}Product(unittest.TestCase):
-    """Verifies that {product_name} conforms to production architectural standards."""
+    """Verifies that {product_name} conforms to production full-stack architectural standards."""
 
     def setUp(self) -> None:
         self.repo_dir = Path(__file__).resolve().parent.parent
         self.ws_dir = self.repo_dir / "workspaces" / "{product_id}"
 
     def test_production_structure_and_manifest(self) -> None:
-        """Verifies that .project_manifest.json exists, is valid, and records verified validation."""
+        """Verifies that .project_manifest.json exists, is valid, and records full-stack metadata."""
         manifest_p = self.ws_dir / ".project_manifest.json"
         self.assertTrue(manifest_p.is_file(), "Missing .project_manifest.json")
         with manifest_p.open("r", encoding="utf-8") as f:
             data = json.load(f)
         self.assertEqual(data["product_id"], "{product_id}")
         self.assertTrue(data["validation_passed"])
+        self.assertIn("domain_entities", data)
+        self.assertIn("api_routes", data)
+        self.assertIn("migrations", data)
 
     def test_mandatory_architecture_docs(self) -> None:
         """Verifies that all 4 mandatory architecture documents are present and non-empty."""
@@ -78,23 +97,50 @@ class Test{product_id.replace("-", "").replace("_", "").title()}Product(unittest
             self.assertTrue(p.is_file(), f"Missing mandatory doc: docs/{{doc}}")
             self.assertGreater(p.stat().st_size, 50, f"Doc docs/{{doc}} is empty")
 
-    def test_astro_and_tailwind_source_files(self) -> None:
-        """Verifies that Astro layout, index page, and styles are present."""
+    def test_d1_migration_validity(self) -> None:
+        """Verifies that D1 initial migration exists and executes in SQLite without errors."""
+        mig_p = self.ws_dir / "db" / "migrations" / "0001_initial.sql"
+        self.assertTrue(mig_p.is_file(), "Missing db/migrations/0001_initial.sql")
+        sql = mig_p.read_text(encoding="utf-8")
+        self.assertIn('CREATE TABLE IF NOT EXISTS "{primary_entity.table_name}"', sql)
+
+        # In-memory execution verification
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.executescript(sql)
+            conn.commit()
+            cursor = conn.cursor()
+            cursor.execute('SELECT name FROM sqlite_master WHERE type="table" AND name=?', ("{primary_entity.table_name}",))
+            row = cursor.fetchone()
+            self.assertIsNotNone(row, "Table {primary_entity.table_name} was not created by migration")
+        finally:
+            conn.close()
+
+    def test_cloudflare_pages_functions_endpoints(self) -> None:
+        """Verifies that Cloudflare Pages Functions serverless endpoints exist."""
+        func_p = self.ws_dir / "functions" / "api" / "{primary_entity.table_name}.ts"
+        self.assertTrue(func_p.is_file(), f"Missing Pages Function: {{func_p}}")
+        content = func_p.read_text(encoding="utf-8")
+        self.assertIn("onRequestGet", content)
+        self.assertIn("onRequestPost", content)
+
+    def test_frontend_fullstack_layer(self) -> None:
+        """Verifies that Astro layout, index page, styles, and API client are present."""
         self.assertTrue((self.ws_dir / "src" / "layouts" / "Layout.astro").is_file())
         self.assertTrue((self.ws_dir / "src" / "pages" / "index.astro").is_file())
         self.assertTrue((self.ws_dir / "src" / "styles" / "global.css").is_file())
-
-    def test_typescript_layer(self) -> None:
-        """Verifies that strict TypeScript types and storage modules exist."""
         self.assertTrue((self.ws_dir / "src" / "lib" / "types.ts").is_file())
-        self.assertTrue((self.ws_dir / "src" / "lib" / "storage.ts").is_file())
+        self.assertTrue((self.ws_dir / "src" / "lib" / "api.ts").is_file())
+        self.assertTrue((self.ws_dir / "src" / "server" / "db.ts").is_file())
 
     def test_cloudflare_wrangler_config(self) -> None:
-        """Verifies that Cloudflare preview configuration exists."""
+        """Verifies that Cloudflare preview configuration contains pages output and D1 binding."""
         wrangler_p = self.ws_dir / "wrangler.toml"
         self.assertTrue(wrangler_p.is_file(), "Missing wrangler.toml")
         content = wrangler_p.read_text(encoding="utf-8")
         self.assertIn('pages_build_output_dir = "dist"', content)
+        self.assertIn('[[d1_databases]]', content)
+        self.assertIn('binding = "DB"', content)
 
 
 if __name__ == "__main__":
@@ -102,50 +148,171 @@ if __name__ == "__main__":
 '''
 
     def synthesize(self, task: Task) -> list[str]:
-        """Executes full autonomous product synthesis following the CTO sequence."""
+        """Executes full autonomous full-stack product synthesis following the CTO sequence."""
         clean_pid, product_name, mission = self.extract_product_meta(task)
         ws_dir = self.workspaces_dir / clean_pid
         modified_files: list[str] = []
 
-        logger.info("UniversalProductSynthesizer: initiating synthesis for %s (%s)", clean_pid, product_name)
+        logger.info("UniversalProductSynthesizer: initiating full-stack synthesis for %s (%s)", clean_pid, product_name)
 
-        # 1. Architecture & Production Structure Initialization (docs + configs + manifest)
+        # 1. Domain Modeling & Entity Derivation (Hard CTO Invariant: Domain -> Data Model -> API -> UI)
+        model = self.domain_deriver.derive_model(clean_pid, product_name, mission)
+        tokens = DesignSystemTokens()
+
+        # Build full-stack metadata for manifest
+        api_routes = [f"/api/{e.table_name}" for e in model.entities] + [f"/api/{e.table_name}/:id" for e in model.entities]
+        domain_entities = [e.name for e in model.entities]
+        schema_dict = {
+            e.table_name: [f.name for f in e.fields]
+            for e in model.entities
+        }
+        migrations = ["db/migrations/0001_initial.sql"]
+        bindings = {"DB": f"{clean_pid.replace('-', '_')}_db"}
+        req_caps = ["deployment.cloudflare.preview", "d1.migrate", "browser.navigate"]
+        req_skills = ["skill-astro-web-01", "skill-tailwind-astro-01", "skill-cloudflare-d1-fullstack", "skill-design-impeccable"]
+
+        # 2. Architecture & Production Structure Initialization
         manifest = self.initializer.initialize_web_product(
             product_id=clean_pid,
             product_name=product_name,
             mission=mission,
+            backend_runtime="Cloudflare Workers / Pages Functions",
+            api_routes=api_routes,
+            domain_entities=domain_entities,
+            database_schema=schema_dict,
+            migrations=migrations,
+            bindings=bindings,
+            required_capabilities=req_caps,
+            required_skills=req_skills,
+            qa_requirements=["api.crud", "browser.visual_overflow", "security.sql_injection"],
+            security_requirements=["safe_parameterized_queries", "strict_csp", "least_privilege"],
         )
 
         for rel_file in manifest.files_created:
             modified_files.append(f"workspaces/{clean_pid}/{rel_file}")
 
-        # Ensure .project_manifest.json is tracked
         manifest_rel = f"workspaces/{clean_pid}/.project_manifest.json"
         if manifest_rel not in modified_files:
             modified_files.append(manifest_rel)
 
-        # 2. Web Application Source Synthesis (Astro + TS + Tailwind + Storage + Scripts)
-        template_files = write_web_astro_template(
-            workspace_dir=ws_dir,
-            product_name=product_name,
-            mission=mission,
-            product_id=clean_pid,
-        )
-        for rel_file in template_files:
-            ws_path = f"workspaces/{clean_pid}/{rel_file}"
-            if ws_path not in modified_files:
-                modified_files.append(ws_path)
+        # 3. Full-Stack Application Source Synthesis
+        # A. D1 Migration SQL
+        db_mig_dir = ws_dir / "db" / "migrations"
+        db_mig_dir.mkdir(parents=True, exist_ok=True)
+        mig_sql = render_d1_migration(model)
+        (db_mig_dir / "0001_initial.sql").write_text(mig_sql, encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/db/migrations/0001_initial.sql")
 
-        # 3. Unit Test Suite Generation
+        # B. Cloudflare Pages Functions REST API Endpoints
+        functions_api_dir = ws_dir / "functions" / "api"
+        functions_api_dir.mkdir(parents=True, exist_ok=True)
+
+        for entity in model.entities:
+            # Collection handler: /api/[table].ts
+            entity_ep_file = functions_api_dir / f"{entity.table_name}.ts"
+            entity_ep_file.write_text(render_api_entity_ts(entity), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/functions/api/{entity.table_name}.ts")
+
+            # Detail handler: /api/[table]/[id].ts
+            entity_detail_dir = functions_api_dir / entity.table_name
+            entity_detail_dir.mkdir(parents=True, exist_ok=True)
+            detail_ep_file = entity_detail_dir / "[id].ts"
+            detail_ep_file.write_text(render_api_entity_detail_ts(entity), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/functions/api/{entity.table_name}/[id].ts")
+
+        # C. Server D1 Database Client Helper
+        server_dir = ws_dir / "src" / "server"
+        server_dir.mkdir(parents=True, exist_ok=True)
+        (server_dir / "db.ts").write_text(render_server_db_ts(clean_pid), encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/src/server/db.ts")
+
+        # D. Frontend TypeScript Types & API Client SDK
+        lib_dir = ws_dir / "src" / "lib"
+        lib_dir.mkdir(parents=True, exist_ok=True)
+        (lib_dir / "types.ts").write_text(render_frontend_types_ts(model), encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/src/lib/types.ts")
+        (lib_dir / "api.ts").write_text(render_frontend_api_ts(model), encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/src/lib/api.ts")
+        (lib_dir / "storage.ts").write_text(render_storage_ts(clean_pid), encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/src/lib/storage.ts")
+
+        # E. Astro UI Components with Design Craft
+        pages_dir = ws_dir / "src" / "pages"
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        (pages_dir / "index.astro").write_text(
+            render_fullstack_index_astro(product_name, mission, clean_pid, model, tokens),
+            encoding="utf-8",
+        )
+        modified_files.append(f"workspaces/{clean_pid}/src/pages/index.astro")
+
+        layouts_dir = ws_dir / "src" / "layouts"
+        layouts_dir.mkdir(parents=True, exist_ok=True)
+        (layouts_dir / "Layout.astro").write_text(
+            f"""---
+interface Props {{
+  title?: string;
+}}
+const {{ title = "{product_name}" }} = Astro.props;
+---
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{title ? `${{title}} · {product_name}` : '{product_name}'}}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles/global.css" />
+  </head>
+  <body class="bg-zinc-950 text-zinc-100 font-sans min-h-screen">
+    <slot />
+  </body>
+</html>
+""",
+            encoding="utf-8",
+        )
+        modified_files.append(f"workspaces/{clean_pid}/src/layouts/Layout.astro")
+
+        styles_dir = ws_dir / "src" / "styles"
+        styles_dir.mkdir(parents=True, exist_ok=True)
+        css_content = """@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-zinc-950 text-zinc-100 antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+"""
+        (styles_dir / "global.css").write_text(css_content, encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/src/styles/global.css")
+
+        public_styles_dir = ws_dir / "public" / "styles"
+        public_styles_dir.mkdir(parents=True, exist_ok=True)
+        (public_styles_dir / "global.css").write_text(css_content, encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/public/styles/global.css")
+
+        # F. Cloudflare Wrangler Configuration with D1 Database Binding
+        (ws_dir / "wrangler.toml").write_text(render_fullstack_wrangler_toml(clean_pid), encoding="utf-8")
+        modified_files.append(f"workspaces/{clean_pid}/wrangler.toml")
+
+        # 4. Standalone Product Test Suite Generation
         tests_dir = self.repo_dir / "tests"
         tests_dir.mkdir(parents=True, exist_ok=True)
         test_file_name = f"test_{clean_pid.replace('-', '_')}.py"
         test_file_path = tests_dir / test_file_name
-        test_content = self.generate_product_tests(clean_pid, product_name)
+        test_content = self.generate_product_tests(clean_pid, product_name, model)
         test_file_path.write_text(test_content, encoding="utf-8")
         test_rel = f"tests/{test_file_name}"
         if test_rel not in modified_files:
             modified_files.append(test_rel)
 
-        logger.info("UniversalProductSynthesizer: synthesis complete for %s (%d files created)", clean_pid, len(modified_files))
+        logger.info(
+            "UniversalProductSynthesizer: full-stack synthesis complete for %s (%d files created)",
+            clean_pid,
+            len(modified_files),
+        )
         return modified_files

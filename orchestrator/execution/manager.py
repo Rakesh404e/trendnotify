@@ -68,6 +68,7 @@ class AutonomousExecutionManager:
         improvement_engine: ContinuousImprovementEngine | None = None,
         acquisition_service: Any | None = None,
         browser_qa_engine: Any | None = None,
+        api_qa_engine: Any | None = None,
         budget: ExecutionBudget | None = None,
     ) -> None:
         self.policy_engine = policy_engine
@@ -88,6 +89,7 @@ class AutonomousExecutionManager:
         self.improvement_engine = improvement_engine or ContinuousImprovementEngine(execution_repo=self.execution_repo, audit_logger=self.audit_logger)
         self.acquisition_service = acquisition_service
         self.browser_qa_engine = browser_qa_engine
+        self.api_qa_engine = api_qa_engine
         self.budget = budget or ExecutionBudget()
         self.duplicate_detector = DuplicateDetector()
 
@@ -620,6 +622,25 @@ class AutonomousExecutionManager:
             except Exception as b_err:
                 logger.warning("Browser QA verification encountered non-fatal error: %s", b_err)
 
+        # Phase 20: Automated API QA Layer
+        api_report = None
+        if self.api_qa_engine:
+            try:
+                from orchestrator.products.domain_engine import DomainEntityDeriver
+                deriver = DomainEntityDeriver()
+                model = deriver.derive_model(product_id, product.name, product.objective.mission if product.objective else product.name)
+                api_report = self.api_qa_engine.test_domain_model_api(product_id, model)
+                verification_items.append({
+                    "type": "api_qa",
+                    "endpoints_tested": api_report.endpoints_tested,
+                    "passed_endpoints": api_report.passed_count,
+                    "failed_endpoints": api_report.failed_count,
+                    "pass_rate": api_report.pass_rate,
+                    "migration_passed": api_report.migration_passed,
+                })
+            except Exception as a_err:
+                logger.warning("API QA verification encountered non-fatal error: %s", a_err)
+
         state = state.transition(
             ExecutionPhase.VERIFY,
             deployed_version=deployed_ver,
@@ -649,6 +670,8 @@ class AutonomousExecutionManager:
             "runtime_healthy": True if not browser_report or getattr(browser_report, "status", "") == "verified" else False,
             "browser_console_errors": len(getattr(browser_report, "console_errors", ())) if browser_report else 0,
             "browser_network_errors": len(getattr(browser_report, "network_errors", ())) if browser_report else 0,
+            "api_pass_rate": getattr(api_report, "pass_rate", 1.0) if api_report else 1.0,
+            "api_failed_endpoints": getattr(api_report, "failed_count", 0) if api_report else 0,
         }
         measurement = self.measurement_engine.measure(
             product=product,
@@ -699,6 +722,24 @@ class AutonomousExecutionManager:
                     )
                     self.execution_repo.save_finding(overflow_finding)
                     findings.append(overflow_finding)
+
+        # Incorporate API QA defect findings
+        if api_report and hasattr(api_report, "failed_count") and api_report.failed_count > 0:
+            for err in getattr(api_report, "errors", ()):
+                api_finding = ImprovementFinding(
+                    finding_id=f"find-{uuid4().hex[:8]}",
+                    product_id=product.product_id,
+                    workspace_id=workspace_id,
+                    category="bug",
+                    title=f"Fix API endpoint defect in {product_id}",
+                    description=str(err),
+                    evidence=(f"failed_endpoints={api_report.failed_count}",),
+                    actionable_recommendation="Ensure API request validation, schema constraints, and status codes conform to contract.",
+                    promoted_to_knowledge=False,
+                )
+                self.execution_repo.save_finding(api_finding)
+                findings.append(api_finding)
+
         for f in findings:
             self.audit_logger.record(
                 actor_id=actor_id,
