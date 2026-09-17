@@ -21,6 +21,7 @@ class TestTaskBoard(unittest.TestCase):
     def test_1_production_style_structure_and_manifest(self) -> None:
         """1. Architecture First: docs, manifests, and production directory tree exist."""
         self.assertTrue(self.workspace_dir.is_dir(), "Workspace directory must exist")
+        self.assertTrue((self.docs_dir / "tech_research.md").is_file(), "tech_research.md must exist")
         self.assertTrue((self.docs_dir / "architecture.md").is_file(), "architecture.md must exist")
         self.assertTrue((self.docs_dir / "requirements.md").is_file(), "requirements.md must exist")
         self.assertTrue((self.docs_dir / "deployment.md").is_file(), "deployment.md must exist")

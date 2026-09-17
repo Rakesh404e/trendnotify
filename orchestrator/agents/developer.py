@@ -96,6 +96,7 @@ class DeveloperAgent:
                     "workspaces/taskboard/astro.config.mjs",
                     "workspaces/taskboard/tailwind.config.mjs",
                     "workspaces/taskboard/wrangler.toml",
+                    "workspaces/taskboard/docs/tech_research.md",
                     "workspaces/taskboard/docs/architecture.md",
                     "workspaces/taskboard/docs/requirements.md",
                     "workspaces/taskboard/docs/deployment.md",
@@ -139,7 +140,7 @@ class DeveloperAgent:
                 error="branch_creation_failed",
             )
 
-        # 2. Modify files if requested
+        # 2. Modify files if requested (enforcing HARD CTO invariant: research -> arch -> structure -> impl)
         if isinstance(file_modifications, Mapping):
             for rel_path, content in file_modifications.items():
                 p = str(rel_path).strip()
@@ -154,6 +155,24 @@ class DeveloperAgent:
                         f"Developer boundary violation: path '{p}' escapes repository",
                         error="boundary_violation",
                     )
+
+                # Hard Invariant: implementation files in workspaces/ require validated structure & research first
+                ws_match = re.match(r"^workspaces/([^/]+)/", p)
+                if ws_match:
+                    pid = ws_match.group(1)
+                    rel_in_ws = p[len(ws_match.group(0)):]
+                    # Allow doc generation, but forbid implementation files if structure/research not verified
+                    if not (rel_in_ws.startswith("docs/") or rel_in_ws == ".project_manifest.json"):
+                        ws_dir = self.repo_dir / "workspaces" / pid
+                        manifest_p = ws_dir / ".project_manifest.json"
+                        research_p = ws_dir / "docs" / "tech_research.md"
+                        arch_p = ws_dir / "docs" / "architecture.md"
+                        if not (manifest_p.is_file() and research_p.is_file() and arch_p.is_file()):
+                            return TaskResult.failed(
+                                f"Developer invariant violation: Architecture, research, and production structure must be established and validated before implementation in workspace '{pid}'.",
+                                error="invariant_violation",
+                            )
+
                 full_path.parent.mkdir(parents=True, exist_ok=True)
                 full_path.write_text(str(content), encoding="utf-8")
                 if p not in modified_files:
