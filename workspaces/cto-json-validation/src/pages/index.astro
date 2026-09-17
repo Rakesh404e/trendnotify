@@ -1,0 +1,241 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Cto Json Validation · Modern Full-Stack Platform">
+  <div class="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-blue-500 selection:text-white">
+    <!-- Header Navigation -->
+    <header class="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-500/20">
+            CT
+          </div>
+          <div>
+            <span class="font-bold text-base tracking-tight text-white">Cto Json Validation</span>
+            <span class="hidden sm:inline-block ml-2 text-xs font-medium px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Full-Stack D1</span>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <span id="api-status-badge" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> API Ready
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <!-- Hero Section -->
+      <section class="rounded-2xl border border-zinc-800/80 bg-gradient-to-b from-zinc-900/60 to-zinc-950 p-6 sm:p-8 backdrop-blur-md">
+        <div class="max-w-3xl space-y-3">
+          <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-tight">
+            Cto Json Validation
+          </h1>
+          <p class="text-base sm:text-lg text-zinc-400 leading-relaxed">
+            Create a test objective called CTO JSON validation. Do not modify production or create external resources. Return the execution state.
+          </p>
+        </div>
+      </section>
+
+      <!-- Dashboard Grid: Form + List -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <!-- Creation Form Card -->
+        <div class="lg:col-span-1 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur-md h-fit space-y-5">
+          <div class="border-b border-zinc-800 pb-4">
+            <h2 class="text-base font-bold text-white tracking-tight">Create CtoJsonValidation</h2>
+            <p class="text-xs text-zinc-400 mt-0.5">Persisted to Cloudflare D1 with instant UI reconciliation.</p>
+          </div>
+
+          <form id="create-item-form" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Title</label>
+            <input
+              type="text"
+              id="input-title"
+              name="title"
+              placeholder="Enter title"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Description</label>
+            <input
+              type="text"
+              id="input-description"
+              name="description"
+              placeholder="Enter description"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Status</label>
+            <input
+              type="text"
+              id="input-status"
+              name="status"
+              placeholder="Enter status"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Priority</label>
+            <input
+              type="text"
+              id="input-priority"
+              name="priority"
+              placeholder="Enter priority"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+            <button
+              type="submit"
+              id="submit-create-btn"
+              class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm py-2.5 px-4 rounded-lg shadow-md shadow-blue-600/20 transition-all duration-150 active:scale-[0.98] flex items-center justify-center gap-2"
+            >
+              <span>Submit to D1 Database</span>
+            </button>
+          </form>
+        </div>
+
+        <!-- Live Records Display Card -->
+        <div class="lg:col-span-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur-md space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+            <div>
+              <h2 class="text-base font-bold text-white tracking-tight">Live CtoJsonValidation Feed</h2>
+              <p class="text-xs text-zinc-400 mt-0.5">Direct query stream from `/api/ctojsonvalidations`</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                type="search"
+                id="search-input"
+                placeholder="Filter items..."
+                class="bg-zinc-900 border border-zinc-700/60 rounded-lg px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+              <button
+                id="refresh-btn"
+                class="px-3 py-1.5 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 rounded-lg text-zinc-300 transition-colors"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Items Feed Container -->
+          <div id="items-container" class="space-y-3 min-h-[220px]">
+            <div id="loading-indicator" class="flex flex-col items-center justify-center py-12 text-zinc-500 space-y-2">
+              <div class="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+              <span class="text-xs">Loading items from D1...</span>
+            </div>
+            <div id="empty-state" class="hidden flex flex-col items-center justify-center py-12 text-zinc-500 space-y-2 border border-dashed border-zinc-800 rounded-xl">
+              <span class="text-sm font-medium text-zinc-400">No records found</span>
+              <span class="text-xs">Submit the form on the left to insert the first row.</span>
+            </div>
+            <ul id="items-list" class="divide-y divide-zinc-800/60 hidden"></ul>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Client-Side Reactive Controller -->
+    <script is:inline>
+      const entityTable = "ctojsonvalidations";
+      const form = document.getElementById("create-item-form");
+      const list = document.getElementById("items-list");
+      const emptyState = document.getElementById("empty-state");
+      const loading = document.getElementById("loading-indicator");
+      const searchInput = document.getElementById("search-input");
+      const refreshBtn = document.getElementById("refresh-btn");
+
+      async function fetchItems(search = "") {
+        loading.classList.remove("hidden");
+        emptyState.classList.add("hidden");
+        list.classList.add("hidden");
+
+        try {
+          const q = search ? `?search=${encodeURIComponent(search)}` : "";
+          const res = await fetch(`/api/${entityTable}${q}`);
+          const data = await res.json();
+          const items = data.data || [];
+
+          loading.classList.add("hidden");
+          if (items.length === 0) {
+            emptyState.classList.remove("hidden");
+          } else {
+            list.innerHTML = "";
+            items.forEach(item => {
+              const li = document.createElement("li");
+              li.className = "py-3.5 flex items-center justify-between gap-4 group";
+              const title = item.title || item.name || item.id;
+              const date = item.created_at ? new Date(item.created_at).toLocaleDateString() : "Just now";
+              li.innerHTML = `
+                <div class="flex flex-col">
+                  <span class="text-sm font-semibold text-zinc-200 group-hover:text-blue-400 transition-colors">${title}</span>
+                  <span class="text-xs text-zinc-500">${date} · <code class="text-zinc-600">${item.id}</code></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/50">${item.status || "active"}</span>
+                </div>
+              `;
+              list.appendChild(li);
+            });
+            list.classList.remove("hidden");
+          }
+        } catch (err) {
+          loading.classList.add("hidden");
+          emptyState.classList.remove("hidden");
+          console.error("Failed to load D1 items:", err);
+        }
+      }
+
+      form?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const submitBtn = document.getElementById("submit-create-btn");
+        submitBtn.disabled = true;
+        submitBtn.innerText = "Submitting...";
+
+        const formData = new FormData(form);
+        const payload = Object.fromEntries(formData.entries());
+
+        try {
+          const res = await fetch(`/api/${entityTable}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const json = await res.json();
+          if (json.success) {
+            form.reset();
+            await fetchItems();
+          } else {
+            alert(`Submission error: ${json.error || "Failed"}`);
+          }
+        } catch (err) {
+          console.error("Submission failed:", err);
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.innerText = "Submit to D1 Database";
+        }
+      });
+
+      searchInput?.addEventListener("input", (e) => {
+        fetchItems(e.target.value.trim());
+      });
+
+      refreshBtn?.addEventListener("click", () => {
+        fetchItems(searchInput.value.trim());
+      });
+
+      // Initial fetch on mount
+      fetchItems();
+    </script>
+  </div>
+</Layout>

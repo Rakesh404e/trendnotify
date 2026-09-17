@@ -1,4 +1,4 @@
-# Technology Research & Decision Record: TaskBoard
+# Technology Research & Decision Record: Taskboard
 
 Technology:
 Astro
@@ -39,7 +39,7 @@ TypeScript official documentation:
 - Official Astro TypeScript Documentation & Strict Type Checking (https://docs.astro.build/en/guides/typescript/)
 
 Architecture:
-Production multi-tier web architecture for TaskBoard. Frontend built with Astro, styled with Tailwind CSS, strongly typed with strict TypeScript. Prepared for Cloudflare preview deployment via Wrangler.
+Production multi-tier web architecture for Taskboard. Frontend built with Astro, styled with Tailwind CSS, strongly typed with strict TypeScript. Prepared for Cloudflare preview deployment via Wrangler.
 
 Project structure:
 - src/components/ (Reusable, accessible UI components)

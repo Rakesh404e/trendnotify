@@ -43,6 +43,7 @@ from orchestrator.persistence.sqlite import (
 from orchestrator.scheduler.adaptive import AdaptiveSourceScheduler
 from orchestrator.telemetry.alerts import OperationalAlertManager
 from orchestrator.telemetry.health import RuntimeHealthMonitor
+from orchestrator.tools.git_tools import register_git_tools
 from orchestrator.tools.llm_router import create_llm_router_tool
 from orchestrator.tools.tool_registry import ToolRegistry
 from orchestrator.trends.detector import TrendDetector
@@ -168,10 +169,16 @@ class TrendNotifyRuntime:
 
         from orchestrator.browser.driver import PlaywrightBrowserDriver
         from orchestrator.browser.qa_engine import BrowserQAEngine
+        from orchestrator.browser.target_allowlist import BrowserTargetAuthorizer
         from orchestrator.daemon.loop_products import AutonomousProductLoop
+        from orchestrator.execution.api_qa import APIQAEngine
+        from orchestrator.tools.figma_mcp import FigmaContextExtractor, create_figma_tool
+        from orchestrator.tools.playwright_mcp import create_playwright_mcp_tool
 
         self.browser_driver = PlaywrightBrowserDriver()
+        self.browser_authorizer = BrowserTargetAuthorizer()
         self.browser_qa_engine = BrowserQAEngine(driver=self.browser_driver)
+        self.api_qa_engine = APIQAEngine()
 
         self.cloudflare_deployer = CloudflarePreviewDeployer(
             credential_broker=self.credential_broker,
@@ -189,6 +196,7 @@ class TrendNotifyRuntime:
             cloudflare_deployer=self.cloudflare_deployer,
             acquisition_service=self.acquisition_service,
             browser_qa_engine=self.browser_qa_engine,
+            api_qa_engine=self.api_qa_engine,
         )
 
         self.product_loop = AutonomousProductLoop(
@@ -202,7 +210,16 @@ class TrendNotifyRuntime:
             max_cycles_per_product=10,
         )
 
+        self.figma_extractor = FigmaContextExtractor(
+            credential_broker=self.credential_broker,
+            policy_engine=self.policy,
+            audit_logger=self.audit_logger,
+        )
+        self.tool_registry.register(create_figma_tool(self.figma_extractor))
+        self.tool_registry.register(create_playwright_mcp_tool(self.browser_driver, self.browser_authorizer))
+
         self.tool_registry.register(create_llm_router_tool())
+        register_git_tools(self.tool_registry, "/home/ssm-user/trendnotify")
         research_desc, self.research_agent = create_research_agent(
             self.orchestrator,
             agent_id="researcher-daemon",

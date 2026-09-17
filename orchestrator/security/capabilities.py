@@ -94,6 +94,14 @@ class Capability(StrEnum):
     BROWSER_INSPECT = "browser.inspect"
     BROWSER_CLOSE = "browser.close"
 
+    # Phase 20: Universal Full-Stack Product Synthesis & Design Intelligence
+    FIGMA_READ = "figma.read"
+    FIGMA_INSPECT = "figma.inspect"
+    PLAYWRIGHT_EXEC = "playwright.exec"
+    D1_READ = "d1.read"
+    D1_MIGRATE = "d1.migrate"
+    API_QA = "api.qa"
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):

@@ -38,10 +38,22 @@ class ProjectStructureManifest:
     directories_created: tuple[str, ...]
     files_created: tuple[str, ...]
     validation_passed: bool
+    backend_runtime: str = "Cloudflare Workers / Pages Functions"
+    api_routes: tuple[str, ...] = ()
+    domain_entities: tuple[str, ...] = ()
+    database_schema: Mapping[str, Any] = field(default_factory=dict)
+    migrations: tuple[str, ...] = ()
+    bindings: Mapping[str, str] = field(default_factory=dict)
+    required_capabilities: tuple[str, ...] = ()
+    required_skills: tuple[str, ...] = ()
+    qa_requirements: tuple[str, ...] = ()
+    security_requirements: tuple[str, ...] = ()
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "tech_stack", MappingProxyType(dict(self.tech_stack)))
+        object.__setattr__(self, "database_schema", MappingProxyType(dict(self.database_schema)))
+        object.__setattr__(self, "bindings", MappingProxyType(dict(self.bindings)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +65,16 @@ class ProjectStructureManifest:
             "directories_created": list(self.directories_created),
             "files_created": list(self.files_created),
             "validation_passed": self.validation_passed,
+            "backend_runtime": self.backend_runtime,
+            "api_routes": list(self.api_routes),
+            "domain_entities": list(self.domain_entities),
+            "database_schema": dict(self.database_schema),
+            "migrations": list(self.migrations),
+            "bindings": dict(self.bindings),
+            "required_capabilities": list(self.required_capabilities),
+            "required_skills": list(self.required_skills),
+            "qa_requirements": list(self.qa_requirements),
+            "security_requirements": list(self.security_requirements),
             "created_at": self.created_at.isoformat(),
         }
 
@@ -69,6 +91,16 @@ class ProjectStructureManifest:
             directories_created=tuple(str(d) for d in data.get("directories_created", ())),
             files_created=tuple(str(f) for f in data.get("files_created", ())),
             validation_passed=bool(data.get("validation_passed", False)),
+            backend_runtime=str(data.get("backend_runtime", "Cloudflare Workers / Pages Functions")),
+            api_routes=tuple(str(r) for r in data.get("api_routes", ())),
+            domain_entities=tuple(str(e) for e in data.get("domain_entities", ())),
+            database_schema=data.get("database_schema") or {},
+            migrations=tuple(str(m) for m in data.get("migrations", ())),
+            bindings=data.get("bindings") or {},
+            required_capabilities=tuple(str(c) for c in data.get("required_capabilities", ())),
+            required_skills=tuple(str(s) for s in data.get("required_skills", ())),
+            qa_requirements=tuple(str(q) for q in data.get("qa_requirements", ())),
+            security_requirements=tuple(str(s) for s in data.get("security_requirements", ())),
             created_at=dt,
         )
 
@@ -229,6 +261,16 @@ class ProductInitializer:
         tech_stack: dict[str, str] | None = None,
         architecture_overview: str | None = None,
         stack_justification: str | None = None,
+        backend_runtime: str = "Cloudflare Workers / Pages Functions",
+        api_routes: Sequence[str] = (),
+        domain_entities: Sequence[str] = (),
+        database_schema: Mapping[str, Any] | None = None,
+        migrations: Sequence[str] = (),
+        bindings: Mapping[str, str] | None = None,
+        required_capabilities: Sequence[str] = (),
+        required_skills: Sequence[str] = (),
+        qa_requirements: Sequence[str] = (),
+        security_requirements: Sequence[str] = (),
     ) -> ProjectStructureManifest:
         """Executes the Hard CTO Sequence:
         RESEARCH -> ARCHITECTURE -> PRODUCTION-STYLE FILE STRUCTURE -> STRUCTURE VALIDATION -> SKILL ACQUISITION -> IMPLEMENTATION.
@@ -480,6 +522,16 @@ class ProductInitializer:
             directories_created=tuple(sorted(dirs_created)),
             files_created=tuple(sorted(files_created)),
             validation_passed=validation_ok,
+            backend_runtime=backend_runtime,
+            api_routes=tuple(sorted(api_routes)),
+            domain_entities=tuple(sorted(domain_entities)),
+            database_schema=dict(database_schema or {}),
+            migrations=tuple(sorted(migrations)),
+            bindings=dict(bindings or {}),
+            required_capabilities=tuple(sorted(required_capabilities)),
+            required_skills=tuple(sorted(required_skills)),
+            qa_requirements=tuple(sorted(qa_requirements)),
+            security_requirements=tuple(sorted(security_requirements)),
         )
 
         manifest_path = workspace / ".project_manifest.json"
