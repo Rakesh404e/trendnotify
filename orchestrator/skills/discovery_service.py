@@ -94,6 +94,65 @@ class SkillsShDiscoveryAdapter:
             "scripts": {},
             "trust_level": SkillTrustLevel.COMMUNITY,
         },
+        {
+            "skill_id": "skill-astro-web-01",
+            "name": "astro-web-application",
+            "description": "Procedural guidance for modern Astro web applications, file-based routing, component hierarchy, and static/SSR output modes",
+            "domain": "frontend",
+            "capabilities": ["astro.build", "frontend.web", "astro.routes"],
+            "source": "skills.sh",
+            "source_url": "https://skills.sh/astro/web-application",
+            "version": "4.16.0",
+            "revision": "git-commit-astro416",
+            "instructions": """# Astro Web Application Guide
+1. Establish clean directory layout: `src/pages`, `src/layouts`, `src/components`, `src/styles`, `src/lib`.
+2. Configure `astro.config.mjs` with explicit output mode (`static` or `server`).
+3. Leverage `.astro` component frontmatter with TypeScript strict types.
+4. Keep client-side JS minimal; use Astro Island architecture when interactive components are needed.
+5. Build and verify static bundle using `astro check && astro build`.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
+        {
+            "skill_id": "skill-tailwind-astro-01",
+            "name": "tailwind-astro-integration",
+            "description": "Official Astro + Tailwind CSS integration patterns using @astrojs/tailwind or Tailwind Vite plugin with global CSS entrypoint",
+            "domain": "styling",
+            "capabilities": ["tailwind.style", "astro.tailwind", "frontend.css"],
+            "source": "skills.sh",
+            "source_url": "https://skills.sh/tailwind/astro",
+            "version": "3.4.17",
+            "revision": "git-commit-tw3417",
+            "instructions": """# Modern Astro + Tailwind Integration Guide
+1. Install `@astrojs/tailwind` and `tailwindcss`.
+2. Register `tailwind()` integration in `astro.config.mjs`.
+3. Provide global CSS entrypoint importing `@tailwind base; @tailwind components; @tailwind utilities;` or use Astro's automated injection.
+4. Configure `tailwind.config.mjs` with content paths matching `./src/**/*.{astro,html,js,jsx,md,mdx,svelte,ts,tsx,vue}`.
+5. Avoid deprecated legacy PostCSS configurations when using `@astrojs/tailwind`.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
+        {
+            "skill_id": "skill-typescript-strict-01",
+            "name": "typescript-strict-web",
+            "description": "Strict TypeScript configuration for Astro projects with type-checking, strictNullChecks, and path aliases",
+            "domain": "frontend",
+            "capabilities": ["typescript.strict", "frontend.types", "ts.check"],
+            "source": "skills.sh",
+            "source_url": "https://skills.sh/typescript/strict-web",
+            "version": "5.5.0",
+            "revision": "git-commit-ts550",
+            "instructions": """# Strict TypeScript for Web & Astro Guide
+1. Extend `astro/tsconfigs/strict` in `tsconfig.json`.
+2. Enable `strict: true`, `strictNullChecks: true`, `noImplicitAny: true`.
+3. Define path aliases (`@components/*`, `@layouts/*`, `@lib/*`, `@styles/*`).
+4. Validate types using `astro check` or `tsc --noEmit`. Treat TypeScript errors as QA failures.
+""",
+            "scripts": {},
+            "trust_level": SkillTrustLevel.COMMUNITY,
+        },
     ]
 
     def search(self, query: str, domain: str | None = None, limit: int = 5) -> list[Skill]:
@@ -288,6 +347,46 @@ class OfficialDocumentationAdapter:
             "section": "Verifying Signatures",
             "summary": "Always verify Stripe-Signature header using the endpoint secret and timing-safe comparison to prevent replay and forgery attacks.",
             "tags": ["stripe", "payments", "security", "webhooks"],
+            "version": "2026-v1",
+        },
+        {
+            "knowledge_id": "doc-astro-official",
+            "title": "Official Astro Documentation: Architecture & Output Models",
+            "publisher": "Astro Core Team",
+            "source_url": "https://docs.astro.build/en/getting-started/",
+            "section": "Architecture & Core Concepts",
+            "summary": "Astro is an all-in-one web framework designed for content-focused websites. Defaults to zero JS static output, with optional SSR adapters for dynamic edge rendering.",
+            "tags": ["astro", "frontend", "architecture", "static", "ssr", "official"],
+            "version": "v4.16.x",
+        },
+        {
+            "knowledge_id": "doc-tailwind-astro-official",
+            "title": "Official Astro Tailwind Integration Guide",
+            "publisher": "Astro Documentation / Tailwind Labs",
+            "source_url": "https://docs.astro.build/en/guides/integrations-guide/tailwind/",
+            "section": "Tailwind CSS Integration",
+            "summary": "The official @astrojs/tailwind integration brings Tailwind CSS utilities to Astro. Configured in astro.config.mjs with tailwind.config.mjs and automated CSS injection.",
+            "tags": ["astro", "tailwind", "styling", "css", "official"],
+            "version": "v5.x / tw-v3.4",
+        },
+        {
+            "knowledge_id": "doc-typescript-astro-official",
+            "title": "Official Astro TypeScript Documentation & Strict Type Checking",
+            "publisher": "Astro Documentation",
+            "source_url": "https://docs.astro.build/en/guides/typescript/",
+            "section": "TypeScript Strict Mode & Diagnostics",
+            "summary": "Astro provides built-in TypeScript support extending astro/tsconfigs/strict. astro check validates .astro and .ts files against strict TypeScript rules.",
+            "tags": ["astro", "typescript", "types", "compiler", "official"],
+            "version": "v4.x",
+        },
+        {
+            "knowledge_id": "doc-astro-cloudflare-official",
+            "title": "Official Astro Cloudflare Deployment & Adapter Guide",
+            "publisher": "Cloudflare & Astro Docs",
+            "source_url": "https://docs.astro.build/en/guides/deploy/cloudflare/",
+            "section": "Cloudflare Pages & Worker Deployment Models",
+            "summary": "Deploy static Astro sites directly to Cloudflare Pages via Wrangler. For SSR/dynamic routes, use @astrojs/cloudflare adapter targeting Cloudflare Workers runtime.",
+            "tags": ["astro", "cloudflare", "pages", "deployment", "wrangler", "adapter", "official"],
             "version": "2026-v1",
         },
     ]

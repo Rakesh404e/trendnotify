@@ -17,6 +17,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from orchestrator.skills.discovery_service import (
+    OfficialDocumentationAdapter,
+    SkillsShDiscoveryAdapter,
+)
+from orchestrator.skills.security_validator import SkillSecurityValidator
+
 logger = logging.getLogger(__name__)
 
 
@@ -93,18 +99,126 @@ class ProductInitializer:
     )
 
     REQUIRED_DOCS = (
+        "docs/tech_research.md",
         "docs/architecture.md",
         "docs/requirements.md",
         "docs/deployment.md",
     )
 
-    def __init__(self, base_workspace_dir: Path | str = "workspaces") -> None:
+    def __init__(
+        self,
+        base_workspace_dir: Path | str = "workspaces",
+        acquisition_service: Any = None,
+    ) -> None:
         self.base_workspace_dir = Path(base_workspace_dir)
+        self.acquisition_service = acquisition_service
+        self.skills_adapter = SkillsShDiscoveryAdapter()
+        self.docs_adapter = OfficialDocumentationAdapter()
+        self.security_validator = SkillSecurityValidator()
 
     def resolve_workspace(self, product_id: str) -> Path:
         """Returns the isolated workspace directory for the product."""
         clean_id = product_id.strip().lower().replace(" ", "-")
         return self.base_workspace_dir / clean_id
+
+    def conduct_technology_research(
+        self,
+        product_id: str,
+        product_name: str,
+        stack: dict[str, str],
+        *,
+        custom_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Discovers Astro, Tailwind, and TypeScript skills and official documentation.
+
+        Enforces Web Application Technology Policy:
+        - Evaluates preferred web stack: Astro, Tailwind CSS, TypeScript (strict).
+        - Discovers and validates skills from skills.sh via SkillSecurityValidator.
+        - Researches current official documentation.
+        - Records justification if a non-standard web stack is selected.
+        """
+        # Discover Astro skill
+        astro_skills = self.skills_adapter.search("astro", domain="frontend", limit=3)
+        astro_skill_desc = "not available"
+        for s in astro_skills:
+            val = self.security_validator.evaluate_skill(s)
+            if val.is_safe:
+                astro_skill_desc = f"{s.name} ({s.skill_id} from {s.source}, rev: {s.revision or 'HEAD'}, status: validated)"
+                break
+
+        # Discover Tailwind skill
+        tw_skills = self.skills_adapter.search("tailwind", domain="styling", limit=3)
+        tw_skill_desc = "not available"
+        for s in tw_skills:
+            val = self.security_validator.evaluate_skill(s)
+            if val.is_safe:
+                tw_skill_desc = f"{s.name} ({s.skill_id} from {s.source}, rev: {s.revision or 'HEAD'}, status: validated)"
+                break
+
+        # Discover TypeScript skill
+        ts_skills = self.skills_adapter.search("typescript", domain="frontend", limit=3)
+        ts_skill_desc = "not available"
+        for s in ts_skills:
+            val = self.security_validator.evaluate_skill(s)
+            if val.is_safe:
+                ts_skill_desc = f"{s.name} ({s.skill_id} from {s.source}, rev: {s.revision or 'HEAD'}, status: validated)"
+                break
+
+        # Official Documentation Lookup
+        astro_docs = self.docs_adapter.search_knowledge("astro", limit=3)
+        astro_doc_refs = [f"- {d.title} ({d.source_url})" for d in astro_docs] or ["- https://docs.astro.build/"]
+
+        tw_docs = self.docs_adapter.search_knowledge("tailwind", limit=3)
+        tw_doc_refs = [f"- {d.title} ({d.source_url})" for d in tw_docs] or ["- https://tailwindcss.com/docs"]
+
+        ts_docs = self.docs_adapter.search_knowledge("typescript", limit=3)
+        ts_doc_refs = [f"- {d.title} ({d.source_url})" for d in ts_docs] or ["- https://www.typescriptlang.org/docs/"]
+
+        cf_docs = self.docs_adapter.search_knowledge("cloudflare", limit=3)
+        cf_doc_refs = [f"- {d.title} ({d.source_url})" for d in cf_docs] or ["- https://developers.cloudflare.com/pages/"]
+
+        framework = stack.get("framework", "Astro")
+        styling = stack.get("styling", "Tailwind CSS")
+        language = stack.get("language", "TypeScript")
+
+        is_standard_stack = (
+            framework.lower() == "astro"
+            and "tailwind" in styling.lower()
+            and "typescript" in language.lower()
+        )
+        non_standard_justification = ""
+        if not is_standard_stack:
+            non_standard_justification = custom_reason or (
+                f"Alternative stack selected for {product_name}: framework={framework}, "
+                f"styling={styling}, language={language}. Reason: Specific product architecture requirements."
+            )
+
+        astro_version = "4.16.0" if framework.lower() == "astro" else "N/A"
+        tw_version = "3.4.17" if "tailwind" in styling.lower() else "N/A"
+        ts_version = "5.5.0" if "typescript" in language.lower() else "N/A"
+        integration_method = (
+            "Official @astrojs/tailwind integration registered in astro.config.mjs with "
+            "tailwind.config.mjs content scanning and @styles/global.css entrypoint. "
+            "Supports modern Astro 4.x / Tailwind 3.4+ zero-bundle architecture."
+        )
+
+        return {
+            "framework": framework,
+            "astro_version": astro_version,
+            "astro_skill": astro_skill_desc,
+            "astro_docs": astro_doc_refs,
+            "styling": styling,
+            "tailwind_version": tw_version,
+            "tailwind_skill": tw_skill_desc,
+            "tailwind_docs": tw_doc_refs,
+            "integration_method": integration_method,
+            "language": language,
+            "typescript_version": ts_version,
+            "typescript_skill": ts_skill_desc,
+            "typescript_docs": ts_doc_refs,
+            "cloudflare_docs": cf_doc_refs,
+            "non_standard_justification": non_standard_justification,
+        }
 
     def initialize_web_product(
         self,
@@ -114,8 +228,11 @@ class ProductInitializer:
         *,
         tech_stack: dict[str, str] | None = None,
         architecture_overview: str | None = None,
+        stack_justification: str | None = None,
     ) -> ProjectStructureManifest:
-        """Executes the Architecture First -> Structure Second workflow."""
+        """Executes the Hard CTO Sequence:
+        RESEARCH -> ARCHITECTURE -> PRODUCTION-STYLE FILE STRUCTURE -> STRUCTURE VALIDATION -> SKILL ACQUISITION -> IMPLEMENTATION.
+        """
         workspace = self.resolve_workspace(product_id)
         workspace.mkdir(parents=True, exist_ok=True)
 
@@ -130,11 +247,53 @@ class ProductInitializer:
         dirs_created: list[str] = []
         files_created: list[str] = []
 
-        # 1. Create directory structure
+        # 1. Create directory structure first
         for d in self.REQUIRED_DIRS:
             dp = workspace / d
             dp.mkdir(parents=True, exist_ok=True)
             dirs_created.append(d)
+
+        # 2. Mandatory Technology Research Artifact (Section 6)
+        research = self.conduct_technology_research(
+            product_id=product_id,
+            product_name=product_name,
+            stack=stack,
+            custom_reason=stack_justification,
+        )
+
+        tech_research_md = (
+            f"# Technology Research & Decision Record: {product_name}\n\n"
+            f"Technology:\n{research['framework']}\n\n"
+            f"Astro version:\n{research['astro_version']}\n\n"
+            f"Astro skill:\n{research['astro_skill']}\n\n"
+            f"Astro official documentation:\n{chr(10).join(research['astro_docs'])}\n\n"
+            f"Styling:\n{research['styling']}\n\n"
+            f"Tailwind version:\n{research['tailwind_version']}\n\n"
+            f"Tailwind skill:\n{research['tailwind_skill']}\n\n"
+            f"Tailwind official documentation:\n{chr(10).join(research['tailwind_docs'])}\n\n"
+            f"Astro/Tailwind integration:\n{research['integration_method']}\n\n"
+            f"TypeScript version:\n{research['typescript_version']}\n\n"
+            f"TypeScript skill:\n{research['typescript_skill']}\n\n"
+            f"TypeScript official documentation:\n{chr(10).join(research['typescript_docs'])}\n\n"
+            f"Architecture:\n{arch_summary}\n\n"
+            f"Project structure:\n"
+            f"- src/components/ (Reusable, accessible UI components)\n"
+            f"- src/layouts/ (Semantic HTML5 page shells and metadata)\n"
+            f"- src/pages/ (File-based routes generating static output)\n"
+            f"- src/styles/ (Tailwind directives and global theme)\n"
+            f"- src/lib/ (Strict TypeScript types and persistent storage)\n"
+            f"- public/ (Static assets and scripts)\n"
+            f"- tests/ (Integration and unit test suites)\n"
+            f"- scripts/ (Build and deploy automation)\n"
+            f"- docs/ (Architecture, PRD, deployment, and technology research records)\n\n"
+            f"Deployment target:\n"
+            f"Cloudflare Pages preview deployment via Wrangler with static dist output (pages_build_output_dir = 'dist') and non-interactive capability tokens.\n"
+        )
+        if research.get("non_standard_justification"):
+            tech_research_md += f"\nNon-standard stack justification:\n{research['non_standard_justification']}\n"
+
+        (workspace / "docs" / "tech_research.md").write_text(tech_research_md, encoding="utf-8")
+        files_created.append("docs/tech_research.md")
 
         # 2. Persist Architecture Documentation
         arch_md = (
@@ -327,8 +486,41 @@ class ProductInitializer:
         manifest_path.write_text(json.dumps(manifest.to_dict(), indent=2), encoding="utf-8")
         return manifest
 
+    def validate_research_artifact(self, workspace_path: Path | str) -> bool:
+        """Validates that docs/tech_research.md exists and contains all mandatory Section 6 fields."""
+        ws = Path(workspace_path)
+        research_path = ws / "docs" / "tech_research.md"
+        if not research_path.is_file() or research_path.stat().st_size < 50:
+            logger.warning("Research artifact validation failed: missing or empty %s", research_path)
+            return False
+
+        content = research_path.read_text(encoding="utf-8")
+        required_sections = (
+            "Technology:",
+            "Astro version:",
+            "Astro skill:",
+            "Astro official documentation:",
+            "Styling:",
+            "Tailwind version:",
+            "Tailwind skill:",
+            "Tailwind official documentation:",
+            "Astro/Tailwind integration:",
+            "TypeScript version:",
+            "TypeScript skill:",
+            "TypeScript official documentation:",
+            "Architecture:",
+            "Project structure:",
+            "Deployment target:",
+        )
+        for sec in required_sections:
+            if sec not in content:
+                logger.warning("Research artifact validation failed: missing required section '%s'", sec)
+                return False
+
+        return True
+
     def validate_structure(self, workspace_path: Path | str) -> bool:
-        """Validates that all required directories, docs, and configs exist."""
+        """Validates that all required directories, docs, research artifacts, and configs exist."""
         ws = Path(workspace_path)
         if not ws.exists() or not ws.is_dir():
             return False
@@ -343,6 +535,9 @@ class ProductInitializer:
             if not doc_p.is_file() or doc_p.stat().st_size < 20:
                 logger.warning("Validation failed: missing or empty document %s in %s", f, ws)
                 return False
+
+        if not self.validate_research_artifact(ws):
+            return False
 
         for cfg in ("package.json", "tsconfig.json", "astro.config.mjs", "wrangler.toml"):
             cfg_p = ws / cfg

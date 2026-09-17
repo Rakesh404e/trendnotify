@@ -35,10 +35,12 @@ class TestProductInitializer(unittest.TestCase):
         self.assertTrue(ws.is_dir())
 
         # Check required documentation
+        self.assertTrue((ws / "docs" / "tech_research.md").is_file())
         self.assertTrue((ws / "docs" / "architecture.md").is_file())
         self.assertTrue((ws / "docs" / "requirements.md").is_file())
         self.assertTrue((ws / "docs" / "deployment.md").is_file())
         self.assertTrue((ws / "README.md").is_file())
+        self.assertTrue(self.initializer.validate_research_artifact(ws))
 
         # Check configuration files
         self.assertTrue((ws / "package.json").is_file())
