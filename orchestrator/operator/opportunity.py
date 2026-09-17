@@ -56,7 +56,89 @@ class OpportunityGenerator:
             )
             opportunities.append(opp)
 
-        # 3. Generate opportunities from research findings
+        # 3. Generate opportunities from Browser QA findings
+        b_qa = observation.metrics.get("browser_qa") if hasattr(observation, "metrics") and observation.metrics else None
+        if isinstance(b_qa, dict):
+            # 3a. Visual layout overflow findings
+            for vf in b_qa.get("visual_findings", []):
+                if vf.get("has_horizontal_overflow"):
+                    vp = vf.get("viewport_name", "mobile")
+                    opp = Opportunity.create(
+                        product_id=product.product_id,
+                        workspace_id=observation.workspace_id,
+                        type=OpportunityType.UX_IMPROVEMENT,
+                        title=f"Fix layout horizontal overflow on {vp} viewport",
+                        description=f"Autonomous Browser QA observed horizontal scrolling overflow on {vp}: {vf.get('description', '')}",
+                        evidence=(vf.get("description", "Visual overflow"),),
+                        source="browser_qa_visual",
+                        confidence=0.95,
+                        impact=0.75,
+                        urgency=0.80,
+                        effort_estimate="low",
+                        risk=0.15,
+                        metadata={"viewport": vp, "screenshot": vf.get("screenshot_path")},
+                    )
+                    opportunities.append(opp)
+
+            # 3b. Browser console errors
+            for c_err in b_qa.get("console_errors", []):
+                opp = Opportunity.create(
+                    product_id=product.product_id,
+                    workspace_id=observation.workspace_id,
+                    type=OpportunityType.BUG,
+                    title=f"Resolve browser client error: {c_err[:60]}",
+                    description=f"Autonomous Browser QA recorded client-side console error: {c_err}",
+                    evidence=(c_err,),
+                    source="browser_qa_console",
+                    confidence=0.95,
+                    impact=0.85,
+                    urgency=0.85,
+                    effort_estimate="medium",
+                    risk=0.2,
+                )
+                opportunities.append(opp)
+
+            # 3c. Browser network errors
+            for n_err in b_qa.get("network_errors", []):
+                err_text = f"{n_err.get('url', '')}: {n_err.get('error', '')}"
+                opp = Opportunity.create(
+                    product_id=product.product_id,
+                    workspace_id=observation.workspace_id,
+                    type=OpportunityType.BUG,
+                    title=f"Fix failed network asset: {err_text[:60]}",
+                    description=f"Autonomous Browser QA recorded network request failure: {err_text}",
+                    evidence=(err_text,),
+                    source="browser_qa_network",
+                    confidence=0.90,
+                    impact=0.80,
+                    urgency=0.80,
+                    effort_estimate="medium",
+                    risk=0.2,
+                )
+                opportunities.append(opp)
+
+            # 3d. Performance regressions
+            perf = b_qa.get("performance_metrics", {})
+            load_time = perf.get("initial_page_load_ms", 0)
+            if load_time > 3000:
+                opp = Opportunity.create(
+                    product_id=product.product_id,
+                    workspace_id=observation.workspace_id,
+                    type=OpportunityType.PERFORMANCE,
+                    title=f"Optimize page load performance ({load_time}ms)",
+                    description=f"Autonomous Browser QA recorded initial page load duration of {load_time}ms exceeding 3000ms target.",
+                    evidence=(f"initial_page_load_ms = {load_time}",),
+                    source="browser_qa_performance",
+                    confidence=0.85,
+                    impact=0.70,
+                    urgency=0.60,
+                    effort_estimate="medium",
+                    risk=0.2,
+                    metadata=perf,
+                )
+                opportunities.append(opp)
+
+        # 4. Generate opportunities from research findings
         for finding in research_findings:
             area = finding.get("area", "general")
             opp_type = OpportunityType.FEATURE if "feature" in area else (
@@ -79,7 +161,7 @@ class OpportunityGenerator:
             )
             opportunities.append(opp)
 
-        # 4. Filter against ProductObjective boundaries
+        # 5. Filter against ProductObjective boundaries
         evaluated: list[Opportunity] = []
         for opp in opportunities:
             if obj:

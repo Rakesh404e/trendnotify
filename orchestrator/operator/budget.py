@@ -19,6 +19,10 @@ class OperatorBudget:
     failure_cooldown_seconds: float = 1800.0
     max_remediation_rounds: int = 3
     min_qualification_score: float = 0.40
+    max_autonomous_improvement_cycles: int = 2
+    max_fixes_per_deployment: int = 2
+    max_browser_actions_per_test: int = 25
+    max_browser_test_duration: float = 30.0
 
 
 class DuplicateDetector:

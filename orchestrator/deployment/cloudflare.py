@@ -75,6 +75,13 @@ class CloudflareDeploymentRecord:
     error_message: str | None = None
     verification: CloudflareVerificationResult | None = None
     deployment_healthy: bool = False
+    browser_verification_status: str | None = None
+    browser_test_count: int = 0
+    browser_test_pass_rate: float = 0.0
+    console_error_count: int = 0
+    network_error_count: int = 0
+    visual_findings: tuple[dict[str, Any], ...] = ()
+    performance_findings: Mapping[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,6 +97,13 @@ class CloudflareDeploymentRecord:
             "error_message": self.error_message,
             "verification": self.verification.to_dict() if self.verification else None,
             "deployment_healthy": self.deployment_healthy,
+            "browser_verification_status": self.browser_verification_status,
+            "browser_test_count": self.browser_test_count,
+            "browser_test_pass_rate": self.browser_test_pass_rate,
+            "console_error_count": self.console_error_count,
+            "network_error_count": self.network_error_count,
+            "visual_findings": list(self.visual_findings),
+            "performance_findings": dict(self.performance_findings),
             "timestamp": self.timestamp.isoformat(),
         }
 
@@ -101,9 +115,13 @@ class CloudflarePreviewDeployer:
         self,
         credential_broker: CredentialBroker | None = None,
         wrangler_bin: str = "npx wrangler",
+        browser_authorizer: Any | None = None,
+        browser_qa_engine: Any | None = None,
     ) -> None:
         self.credential_broker = credential_broker
         self.wrangler_bin = wrangler_bin
+        self.browser_authorizer = browser_authorizer
+        self.browser_qa_engine = browser_qa_engine
         self.records: list[CloudflareDeploymentRecord] = []
 
     def _resolve_credentials(self) -> tuple[bool, str | None, str | None]:
@@ -255,12 +273,48 @@ class CloudflarePreviewDeployer:
             elif res.returncode == 0:
                 preview_url = f"https://preview.{proj_name}.pages.dev"
 
+            browser_status = None
+            b_test_count = 0
+            b_pass_rate = 0.0
+            c_err_count = 0
+            n_err_count = 0
+            visual_findings = ()
+            perf_findings = {}
+
             if res.returncode == 0 and preview_url:
                 status = CloudflareDeploymentStatus.DEPLOYED
                 verification = self.verify_deployment(preview_url)
                 if verification.verified:
                     status = CloudflareDeploymentStatus.VERIFIED
                     healthy = True
+
+                    # Autonomous Browser QA integration
+                    if self.browser_qa_engine:
+                        try:
+                            if self.browser_authorizer:
+                                self.browser_authorizer.register_target(
+                                    product_id=product_id,
+                                    base_url=preview_url,
+                                    deployment_id=dep_id,
+                                    workspace_id=workspace_id,
+                                    execution_id=execution_id,
+                                )
+                            qa_report = self.browser_qa_engine.run_qa_suite(
+                                product_id=product_id,
+                                target_url=preview_url,
+                                deployment_id=dep_id,
+                                workspace_id=workspace_id,
+                            )
+                            browser_status = qa_report.status
+                            b_test_count = qa_report.test_count
+                            b_pass_rate = qa_report.pass_rate
+                            c_err_count = len(qa_report.console_errors)
+                            n_err_count = len(qa_report.network_errors)
+                            visual_findings = tuple(v.to_dict() for v in qa_report.visual_findings)
+                            perf_findings = dict(qa_report.performance_metrics)
+                        except Exception as b_err:
+                            logger.warning("Browser QA execution failed gracefully: %s", b_err)
+                            browser_status = "browser_capability_unavailable"
                 else:
                     status = CloudflareDeploymentStatus.VERIFICATION_FAILED
                     healthy = False
@@ -292,6 +346,13 @@ class CloudflarePreviewDeployer:
             error_message=error_msg,
             verification=verification,
             deployment_healthy=healthy,
+            browser_verification_status=browser_status,
+            browser_test_count=b_test_count,
+            browser_test_pass_rate=b_pass_rate,
+            console_error_count=c_err_count,
+            network_error_count=n_err_count,
+            visual_findings=visual_findings,
+            performance_findings=perf_findings,
         )
         self.records.append(record)
         return record
