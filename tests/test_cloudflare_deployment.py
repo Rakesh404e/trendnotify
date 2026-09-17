@@ -28,6 +28,8 @@ class TestCloudflarePreviewDeployment(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
         if self.orig_cf_token:
             os.environ["CLOUDFLARE_API_TOKEN"] = self.orig_cf_token
+        else:
+            os.environ.pop("CLOUDFLARE_API_TOKEN", None)
 
     def test_missing_credentials_transitions_to_waiting_for_authorization(self) -> None:
         deployer = CloudflarePreviewDeployer(credential_broker=self.broker)

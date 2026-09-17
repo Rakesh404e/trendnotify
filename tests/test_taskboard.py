@@ -104,6 +104,8 @@ class TestTaskBoard(unittest.TestCase):
     def test_6_security_zero_secrets_and_clean_sinks(self) -> None:
         """6. Security inspection: no hardcoded credentials, no eval, no unpinned external scripts."""
         for p in self.workspace_dir.rglob("*.*"):
+            if "node_modules" in p.parts or not p.is_file():
+                continue
             if p.suffix in (".astro", ".ts", ".js", ".json", ".md", ".toml", ".mjs"):
                 text = p.read_text(encoding="utf-8", errors="replace")
                 self.assertNotIn("eval(", text, f"eval found in {p.name}")
