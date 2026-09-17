@@ -2,100 +2,240 @@
 import Layout from '../layouts/Layout.astro';
 ---
 
-<Layout title="Perform Task Requiring Capabil — Modern Web Application">
-  <div class="space-y-8">
-    <!-- Top Action / Stats Bar -->
-    <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-6 shadow-sm">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-semibold text-white tracking-tight">Perform Task Requiring Capabil</h1>
-          <p class="text-sm text-slate-400 mt-1">Perform a task requiring a capability that is not currently available: quantum.teleportation. Do not create credentials or external infrastructure. Demonstrate how TrendNotify detects the capability gap, attempts approved skill acquisition if available, and otherwise records a bounded blocker.</p>
-        </div>
-        <div class="flex items-center gap-3 w-full sm:w-auto">
-          <button id="btn-open-modal" class="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg shadow-sm transition flex items-center justify-center gap-2">
-            <span>+</span> Create Item
-          </button>
-        </div>
-      </div>
-
-      <!-- Filter Controls -->
-      <div class="mt-6 pt-6 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-4">
-        <div class="flex flex-wrap items-center gap-2" id="filter-buttons">
-          <button class="filter-btn active px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white transition" data-filter="all">All Items (<span id="count-all">0</span>)</button>
-          <button class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition" data-filter="pending">Pending (<span id="count-pending">0</span>)</button>
-          <button class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition" data-filter="in_progress">In Progress (<span id="count-in_progress">0</span>)</button>
-          <button class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition" data-filter="completed">Completed (<span id="count-completed">0</span>)</button>
-        </div>
-        <div class="w-full sm:w-64">
-          <input type="text" id="task-search" placeholder="Search items..." class="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
-        </div>
-      </div>
-    </div>
-
-    <!-- State Panels -->
-    <div id="loading-state" class="hidden text-center py-12">
-      <div class="inline-block animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full mb-3"></div>
-      <p class="text-sm text-slate-400">Loading items...</p>
-    </div>
-
-    <div id="empty-state" class="hidden text-center py-16 bg-slate-800/30 border border-dashed border-slate-700 rounded-xl">
-      <span class="text-4xl mb-3 block">📋</span>
-      <h3 class="text-base font-medium text-slate-300">No items found</h3>
-      <p class="text-xs text-slate-500 mt-1 max-w-sm mx-auto">Get started by creating your first entry, or adjust your active search and filter criteria.</p>
-    </div>
-
-    <div id="error-state" class="hidden p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm flex items-center justify-between">
-      <span id="error-message">An error occurred while managing items.</span>
-      <button id="btn-dismiss-error" class="text-xs underline hover:text-red-300">Dismiss</button>
-    </div>
-
-    <!-- Cards Grid -->
-    <div id="tasks-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
-  </div>
-
-  <!-- Create Modal -->
-  <div id="task-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-800 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-lg font-semibold text-white">Create New Item</h3>
-        <button id="btn-close-modal" class="text-slate-400 hover:text-white">&times;</button>
-      </div>
-      <form id="create-task-form" class="space-y-4">
-        <div>
-          <label for="input-title" class="block text-xs font-medium text-slate-300 mb-1">Title *</label>
-          <input type="text" id="input-title" required class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500" placeholder="e.g. Primary deliverable" />
-        </div>
-        <div>
-          <label for="input-desc" class="block text-xs font-medium text-slate-300 mb-1">Description</label>
-          <textarea id="input-desc" rows="3" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500" placeholder="Details and specifications..."></textarea>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label for="input-priority" class="block text-xs font-medium text-slate-300 mb-1">Priority</label>
-            <select id="input-priority" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500">
-              <option value="low">Low</option>
-              <option value="medium" selected>Medium</option>
-              <option value="high">High</option>
-              <option value="critical">Critical</option>
-            </select>
+<Layout title="Perform Task Requiring Capabil · Modern Full-Stack Platform">
+  <div class="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-blue-500 selection:text-white">
+    <!-- Header Navigation -->
+    <header class="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-500/20">
+            PE
           </div>
           <div>
-            <label for="input-category" class="block text-xs font-medium text-slate-300 mb-1">Category</label>
-            <select id="input-category" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500">
-              <option value="general">General</option>
-              <option value="operations">Operations</option>
-              <option value="engineering">Engineering</option>
-              <option value="feature">Feature</option>
-            </select>
+            <span class="font-bold text-base tracking-tight text-white">Perform Task Requiring Capabil</span>
+            <span class="hidden sm:inline-block ml-2 text-xs font-medium px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Full-Stack D1</span>
           </div>
         </div>
-        <div class="pt-2 flex items-center justify-end gap-3">
-          <button type="button" id="btn-cancel-modal" class="px-4 py-2 text-sm text-slate-400 hover:text-white transition">Cancel</button>
-          <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg shadow-sm transition">Create</button>
+        <div class="flex items-center gap-3">
+          <span id="api-status-badge" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> API Ready
+          </span>
         </div>
-      </form>
-    </div>
-  </div>
+      </div>
+    </header>
 
-  <script is:inline src="/scripts/app.js"></script>
+    <!-- Main Content Area -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <!-- Hero Section -->
+      <section class="rounded-2xl border border-zinc-800/80 bg-gradient-to-b from-zinc-900/60 to-zinc-950 p-6 sm:p-8 backdrop-blur-md">
+        <div class="max-w-3xl space-y-3">
+          <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-tight">
+            Perform Task Requiring Capabil
+          </h1>
+          <p class="text-base sm:text-lg text-zinc-400 leading-relaxed">
+            Perform a task requiring a capability that is not currently available: quantum.teleportation. Do not create credentials or external infrastructure. Demonstrate how TrendNotify detects the capability gap, attempts approved skill acquisition if available, and otherwise records a bounded blocker.
+          </p>
+        </div>
+      </section>
+
+      <!-- Dashboard Grid: Form + List -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <!-- Creation Form Card -->
+        <div class="lg:col-span-1 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur-md h-fit space-y-5">
+          <div class="border-b border-zinc-800 pb-4">
+            <h2 class="text-base font-bold text-white tracking-tight">Create PerformTaskRequiringCapabil</h2>
+            <p class="text-xs text-zinc-400 mt-0.5">Persisted to Cloudflare D1 with instant UI reconciliation.</p>
+          </div>
+
+          <form id="create-item-form" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Title</label>
+            <input
+              type="text"
+              id="input-title"
+              name="title"
+              placeholder="Enter title"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Description</label>
+            <input
+              type="text"
+              id="input-description"
+              name="description"
+              placeholder="Enter description"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Status</label>
+            <input
+              type="text"
+              id="input-status"
+              name="status"
+              placeholder="Enter status"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Priority</label>
+            <input
+              type="text"
+              id="input-priority"
+              name="priority"
+              placeholder="Enter priority"
+              
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+              required
+            />
+          </div>
+            <button
+              type="submit"
+              id="submit-create-btn"
+              class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm py-2.5 px-4 rounded-lg shadow-md shadow-blue-600/20 transition-all duration-150 active:scale-[0.98] flex items-center justify-center gap-2"
+            >
+              <span>Submit to D1 Database</span>
+            </button>
+          </form>
+        </div>
+
+        <!-- Live Records Display Card -->
+        <div class="lg:col-span-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur-md space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+            <div>
+              <h2 class="text-base font-bold text-white tracking-tight">Live PerformTaskRequiringCapabil Feed</h2>
+              <p class="text-xs text-zinc-400 mt-0.5">Direct query stream from `/api/performtaskrequiringcapabils`</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                type="search"
+                id="search-input"
+                placeholder="Filter items..."
+                class="bg-zinc-900 border border-zinc-700/60 rounded-lg px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+              <button
+                id="refresh-btn"
+                class="px-3 py-1.5 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 rounded-lg text-zinc-300 transition-colors"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Items Feed Container -->
+          <div id="items-container" class="space-y-3 min-h-[220px]">
+            <div id="loading-indicator" class="flex flex-col items-center justify-center py-12 text-zinc-500 space-y-2">
+              <div class="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+              <span class="text-xs">Loading items from D1...</span>
+            </div>
+            <div id="empty-state" class="hidden flex flex-col items-center justify-center py-12 text-zinc-500 space-y-2 border border-dashed border-zinc-800 rounded-xl">
+              <span class="text-sm font-medium text-zinc-400">No records found</span>
+              <span class="text-xs">Submit the form on the left to insert the first row.</span>
+            </div>
+            <ul id="items-list" class="divide-y divide-zinc-800/60 hidden"></ul>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Client-Side Reactive Controller -->
+    <script is:inline>
+      const entityTable = "performtaskrequiringcapabils";
+      const form = document.getElementById("create-item-form");
+      const list = document.getElementById("items-list");
+      const emptyState = document.getElementById("empty-state");
+      const loading = document.getElementById("loading-indicator");
+      const searchInput = document.getElementById("search-input");
+      const refreshBtn = document.getElementById("refresh-btn");
+
+      async function fetchItems(search = "") {
+        loading.classList.remove("hidden");
+        emptyState.classList.add("hidden");
+        list.classList.add("hidden");
+
+        try {
+          const q = search ? `?search=${encodeURIComponent(search)}` : "";
+          const res = await fetch(`/api/${entityTable}${q}`);
+          const data = await res.json();
+          const items = data.data || [];
+
+          loading.classList.add("hidden");
+          if (items.length === 0) {
+            emptyState.classList.remove("hidden");
+          } else {
+            list.innerHTML = "";
+            items.forEach(item => {
+              const li = document.createElement("li");
+              li.className = "py-3.5 flex items-center justify-between gap-4 group";
+              const title = item.title || item.name || item.id;
+              const date = item.created_at ? new Date(item.created_at).toLocaleDateString() : "Just now";
+              li.innerHTML = `
+                <div class="flex flex-col">
+                  <span class="text-sm font-semibold text-zinc-200 group-hover:text-blue-400 transition-colors">${title}</span>
+                  <span class="text-xs text-zinc-500">${date} · <code class="text-zinc-600">${item.id}</code></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/50">${item.status || "active"}</span>
+                </div>
+              `;
+              list.appendChild(li);
+            });
+            list.classList.remove("hidden");
+          }
+        } catch (err) {
+          loading.classList.add("hidden");
+          emptyState.classList.remove("hidden");
+          console.error("Failed to load D1 items:", err);
+        }
+      }
+
+      form?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const submitBtn = document.getElementById("submit-create-btn");
+        submitBtn.disabled = true;
+        submitBtn.innerText = "Submitting...";
+
+        const formData = new FormData(form);
+        const payload = Object.fromEntries(formData.entries());
+
+        try {
+          const res = await fetch(`/api/${entityTable}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const json = await res.json();
+          if (json.success) {
+            form.reset();
+            await fetchItems();
+          } else {
+            alert(`Submission error: ${json.error || "Failed"}`);
+          }
+        } catch (err) {
+          console.error("Submission failed:", err);
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.innerText = "Submit to D1 Database";
+        }
+      });
+
+      searchInput?.addEventListener("input", (e) => {
+        fetchItems(e.target.value.trim());
+      });
+
+      refreshBtn?.addEventListener("click", () => {
+        fetchItems(searchInput.value.trim());
+      });
+
+      // Initial fetch on mount
+      fetchItems();
+    </script>
+  </div>
 </Layout>

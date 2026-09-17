@@ -1,3 +1,9 @@
 name = "perform-task-requiring-capabil"
-compatibility_date = "2024-01-01"
 pages_build_output_dir = "dist"
+compatibility_date = "2024-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "perform_task_requiring_capabil_db"
+database_id = "preview-perform-task-requiring-capabil-d1"
+migrations_dir = "db/migrations"
