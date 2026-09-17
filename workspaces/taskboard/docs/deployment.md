@@ -1,4 +1,4 @@
-# Deployment Strategy: TaskBoard
+# Deployment Strategy: Taskboard
 
 ## Target Environments
 - **Local Development**: Node.js runtime inside isolated workspace

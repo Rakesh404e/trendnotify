@@ -1,4 +1,4 @@
-# Product Requirements Document: TaskBoard
+# Product Requirements Document: Taskboard
 
 ## Target Users
 College students, operators, and platform evaluators seeking clean, fast productivity tools.
