@@ -1,3 +1,9 @@
 name = "cto-json-validation"
-compatibility_date = "2024-01-01"
 pages_build_output_dir = "dist"
+compatibility_date = "2024-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cto_json_validation_db"
+database_id = "preview-cto-json-validation-d1"
+migrations_dir = "db/migrations"
