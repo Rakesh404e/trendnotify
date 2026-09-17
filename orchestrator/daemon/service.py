@@ -43,6 +43,7 @@ from orchestrator.persistence.sqlite import (
 from orchestrator.scheduler.adaptive import AdaptiveSourceScheduler
 from orchestrator.telemetry.alerts import OperationalAlertManager
 from orchestrator.telemetry.health import RuntimeHealthMonitor
+from orchestrator.tools.git_tools import register_git_tools
 from orchestrator.tools.llm_router import create_llm_router_tool
 from orchestrator.tools.tool_registry import ToolRegistry
 from orchestrator.trends.detector import TrendDetector
@@ -203,6 +204,7 @@ class TrendNotifyRuntime:
         )
 
         self.tool_registry.register(create_llm_router_tool())
+        register_git_tools(self.tool_registry, "/home/ssm-user/trendnotify")
         research_desc, self.research_agent = create_research_agent(
             self.orchestrator,
             agent_id="researcher-daemon",
