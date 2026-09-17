@@ -67,6 +67,7 @@ class AutonomousExecutionManager:
         measurement_engine: ProductMeasurementEngine | None = None,
         improvement_engine: ContinuousImprovementEngine | None = None,
         acquisition_service: Any | None = None,
+        browser_qa_engine: Any | None = None,
         budget: ExecutionBudget | None = None,
     ) -> None:
         self.policy_engine = policy_engine
@@ -86,6 +87,7 @@ class AutonomousExecutionManager:
         self.measurement_engine = measurement_engine or ProductMeasurementEngine()
         self.improvement_engine = improvement_engine or ContinuousImprovementEngine(execution_repo=self.execution_repo, audit_logger=self.audit_logger)
         self.acquisition_service = acquisition_service
+        self.browser_qa_engine = browser_qa_engine
         self.budget = budget or ExecutionBudget()
         self.duplicate_detector = DuplicateDetector()
 
@@ -586,6 +588,38 @@ class AutonomousExecutionManager:
         elif deployment_record:
             deployed_ver = deployment_record.deployment_id
 
+        # Phase 19: Closed-loop Browser QA Smoke Verification
+        browser_report = None
+        target_url = None
+        if cf_record and getattr(cf_record, "deployment_url", None):
+            target_url = cf_record.deployment_url
+        elif deployment_record and hasattr(deployment_record, "metadata") and isinstance(deployment_record.metadata, dict):
+            target_url = deployment_record.metadata.get("deployment_url")
+
+        if target_url and self.browser_qa_engine:
+            try:
+                browser_report = self.browser_qa_engine.run_smoke_test(target_url, product_id)
+                verification_items.append({
+                    "type": "browser_qa",
+                    "url": target_url,
+                    "status": getattr(browser_report, "status", "verified"),
+                    "pass_rate": getattr(browser_report, "pass_rate", 1.0),
+                    "total_tests": getattr(browser_report, "test_count", getattr(browser_report, "total_tests", 0)),
+                    "passed_tests": getattr(browser_report, "passed_count", getattr(browser_report, "passed_tests", 0)),
+                    "visual_findings": [v.to_dict() if hasattr(v, "to_dict") else str(v) for v in getattr(browser_report, "visual_findings", ())],
+                    "console_errors_count": len(getattr(browser_report, "console_errors", ())),
+                    "network_errors_count": len(getattr(browser_report, "network_errors", ())),
+                })
+                self.audit_logger.record(
+                    actor_id=actor_id,
+                    action="browser_qa.verified",
+                    result=getattr(browser_report, "status", "verified"),
+                    task_id=executed_task.task_id,
+                    metadata={"product_id": product_id, "url": target_url, "pass_rate": getattr(browser_report, "pass_rate", 1.0)},
+                )
+            except Exception as b_err:
+                logger.warning("Browser QA verification encountered non-fatal error: %s", b_err)
+
         state = state.transition(
             ExecutionPhase.VERIFY,
             deployed_version=deployed_ver,
@@ -605,13 +639,24 @@ class AutonomousExecutionManager:
         # 15. MEASURE
         state = state.transition(ExecutionPhase.MEASURE)
         self.execution_repo.save_execution_state(state)
+        computed_pass_rate = (
+            getattr(browser_report, "pass_rate", 1.0)
+            if browser_report is not None
+            else (1.0 if qa_verdict == QAVerdict.PASS else 0.0)
+        )
+        runtime_metrics = {
+            "test_pass_rate": computed_pass_rate,
+            "runtime_healthy": True if not browser_report or getattr(browser_report, "status", "") == "verified" else False,
+            "browser_console_errors": len(getattr(browser_report, "console_errors", ())) if browser_report else 0,
+            "browser_network_errors": len(getattr(browser_report, "network_errors", ())) if browser_report else 0,
+        }
         measurement = self.measurement_engine.measure(
             product=product,
             workspace_id=workspace_id,
             tasks=[executed_task],
             deployment_record=deployment_record,
             health_check_result=health_check,
-            runtime_metrics={"test_pass_rate": 1.0 if qa_verdict == QAVerdict.PASS else 0.0, "runtime_healthy": True},
+            runtime_metrics=runtime_metrics,
         )
         self.execution_repo.save_measurement(measurement)
         self.audit_logger.record(
@@ -633,6 +678,27 @@ class AutonomousExecutionManager:
             qa_result=qa_result,
             security_result=security_result,
         )
+
+        # Incorporate Browser QA visual overflow and console findings
+        if browser_report and hasattr(browser_report, "visual_findings"):
+            for v in browser_report.visual_findings:
+                has_overflow = getattr(v, "has_horizontal_overflow", getattr(v, "has_overflow", False))
+                if has_overflow:
+                    vp = getattr(v, "viewport_name", getattr(v, "viewport", "screen"))
+                    desc = getattr(v, "description", getattr(v, "notes", "Horizontal layout overflow detected"))
+                    overflow_finding = ImprovementFinding(
+                        finding_id=f"find-{uuid4().hex[:8]}",
+                        product_id=product.product_id,
+                        workspace_id=workspace_id,
+                        category="ux_improvement",
+                        title=f"Fix layout overflow in {vp} viewport",
+                        description=desc,
+                        evidence=(f"viewport={vp}", "overflow=True"),
+                        actionable_recommendation=f"Add max-w-full and overflow-x-hidden to {vp} layout container.",
+                        promoted_to_knowledge=False,
+                    )
+                    self.execution_repo.save_finding(overflow_finding)
+                    findings.append(overflow_finding)
         for f in findings:
             self.audit_logger.record(
                 actor_id=actor_id,

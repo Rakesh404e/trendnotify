@@ -504,7 +504,219 @@ export function saveStoredTasks(tasks: TaskItem[]): boolean {
 """
 
 
-def write_web_astro_template(workspace_dir: Path | str) -> list[str]:
+def render_layout_astro(product_name: str = "TaskBoard", product_id: str = "taskboard") -> str:
+    if product_id == "taskboard":
+        return LAYOUT_ASTRO
+    return f"""---
+interface Props {{
+  title: string;
+  description?: string;
+}}
+
+const {{ title, description = "Production-style web application built autonomously with TrendNotify CTO." }} = Astro.props;
+---
+
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-900 text-slate-100">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content={{description}} />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <title>{{title}}</title>
+  <link rel="stylesheet" href="/styles/global.css" />
+</head>
+<body class="flex flex-col min-h-screen">
+  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <span class="text-2xl font-bold bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">
+          ⚡ {product_name}
+        </span>
+        <span class="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">
+          Astro + TS + Tailwind
+        </span>
+      </div>
+      <div class="flex items-center gap-4">
+        <div id="connection-status" class="flex items-center gap-2 text-xs text-emerald-400">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          Operational
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <slot />
+  </main>
+
+  <footer class="border-t border-slate-800 bg-slate-950/50 py-6 text-center text-xs text-slate-500">
+    <div class="max-w-6xl mx-auto px-4">
+      Built autonomously by TrendNotify CTO &middot; Staged &amp; Preview Ready
+    </div>
+  </footer>
+</body>
+</html>
+"""
+
+
+def render_index_astro(product_name: str = "TaskBoard", mission: str = "", product_id: str = "taskboard") -> str:
+    if product_id == "taskboard":
+        return INDEX_ASTRO
+    clean_desc = mission or f"Production-grade {product_name} service built with Astro, Tailwind, and TypeScript."
+    return f"""---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="{product_name} — Modern Web Application">
+  <div class="space-y-8">
+    <!-- Top Action / Stats Bar -->
+    <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-6 shadow-sm">
+      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h1 class="text-2xl font-semibold text-white tracking-tight">{product_name}</h1>
+          <p class="text-sm text-slate-400 mt-1">{clean_desc}</p>
+        </div>
+        <div class="flex items-center gap-3 w-full sm:w-auto">
+          <button id="btn-open-modal" class="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg shadow-sm transition flex items-center justify-center gap-2">
+            <span>+</span> Create Item
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Controls -->
+      <div class="mt-6 pt-6 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-2" id="filter-buttons">
+          <button class="filter-btn active px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white transition" data-filter="all">All Items (<span id="count-all">0</span>)</button>
+          <button class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition" data-filter="pending">Pending (<span id="count-pending">0</span>)</button>
+          <button class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition" data-filter="in_progress">In Progress (<span id="count-in_progress">0</span>)</button>
+          <button class="filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition" data-filter="completed">Completed (<span id="count-completed">0</span>)</button>
+        </div>
+        <div class="w-full sm:w-64">
+          <input type="text" id="task-search" placeholder="Search items..." class="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+        </div>
+      </div>
+    </div>
+
+    <!-- State Panels -->
+    <div id="loading-state" class="hidden text-center py-12">
+      <div class="inline-block animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full mb-3"></div>
+      <p class="text-sm text-slate-400">Loading items...</p>
+    </div>
+
+    <div id="empty-state" class="hidden text-center py-16 bg-slate-800/30 border border-dashed border-slate-700 rounded-xl">
+      <span class="text-4xl mb-3 block">📋</span>
+      <h3 class="text-base font-medium text-slate-300">No items found</h3>
+      <p class="text-xs text-slate-500 mt-1 max-w-sm mx-auto">Get started by creating your first entry, or adjust your active search and filter criteria.</p>
+    </div>
+
+    <div id="error-state" class="hidden p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm flex items-center justify-between">
+      <span id="error-message">An error occurred while managing items.</span>
+      <button id="btn-dismiss-error" class="text-xs underline hover:text-red-300">Dismiss</button>
+    </div>
+
+    <!-- Cards Grid -->
+    <div id="tasks-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+  </div>
+
+  <!-- Create Modal -->
+  <div id="task-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-semibold text-white">Create New Item</h3>
+        <button id="btn-close-modal" class="text-slate-400 hover:text-white">&times;</button>
+      </div>
+      <form id="create-task-form" class="space-y-4">
+        <div>
+          <label for="input-title" class="block text-xs font-medium text-slate-300 mb-1">Title *</label>
+          <input type="text" id="input-title" required class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500" placeholder="e.g. Primary deliverable" />
+        </div>
+        <div>
+          <label for="input-desc" class="block text-xs font-medium text-slate-300 mb-1">Description</label>
+          <textarea id="input-desc" rows="3" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500" placeholder="Details and specifications..."></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="input-priority" class="block text-xs font-medium text-slate-300 mb-1">Priority</label>
+            <select id="input-priority" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+              <option value="critical">Critical</option>
+            </select>
+          </div>
+          <div>
+            <label for="input-category" class="block text-xs font-medium text-slate-300 mb-1">Category</label>
+            <select id="input-category" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500">
+              <option value="general">General</option>
+              <option value="operations">Operations</option>
+              <option value="engineering">Engineering</option>
+              <option value="feature">Feature</option>
+            </select>
+          </div>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-3">
+          <button type="button" id="btn-cancel-modal" class="px-4 py-2 text-sm text-slate-400 hover:text-white transition">Cancel</button>
+          <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg shadow-sm transition">Create</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script is:inline src="/scripts/app.js"></script>
+</Layout>
+"""
+
+
+def render_storage_ts(product_id: str = "taskboard") -> str:
+    if product_id == "taskboard":
+        return STORAGE_TS
+    key = f"trendnotify_{product_id}_items"
+    return f"""import type {{ TaskItem }} from './types';
+
+const STORAGE_KEY = '{key}';
+
+/**
+ * Type-safe storage abstraction for browser and server environments.
+ */
+export function getStoredTasks(): TaskItem[] {{
+  if (typeof window === 'undefined' || !window.localStorage) {{
+    return [];
+  }}
+  try {{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {{
+      return parsed as TaskItem[];
+    }}
+  }} catch (err) {{
+    console.error('Failed to parse items from localStorage:', err);
+  }}
+  return [];
+}}
+
+export function saveStoredTasks(tasks: TaskItem[]): boolean {{
+  if (typeof window === 'undefined' || !window.localStorage) {{
+    return false;
+  }}
+  try {{
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+    return true;
+  }} catch (err) {{
+    console.error('Failed to persist items to localStorage:', err);
+    return false;
+  }}
+}}
+"""
+
+
+def write_web_astro_template(
+    workspace_dir: Path | str,
+    product_name: str = "TaskBoard",
+    mission: str = "",
+    product_id: str = "taskboard",
+) -> list[str]:
     """Writes the full Astro + TypeScript + Tailwind template into the workspace."""
     ws = Path(workspace_dir)
     ws.mkdir(parents=True, exist_ok=True)
@@ -512,11 +724,11 @@ def write_web_astro_template(workspace_dir: Path | str) -> list[str]:
     created_files = []
 
     files_to_write = {
-        ws / "src" / "layouts" / "Layout.astro": LAYOUT_ASTRO,
-        ws / "src" / "pages" / "index.astro": INDEX_ASTRO,
+        ws / "src" / "layouts" / "Layout.astro": render_layout_astro(product_name, product_id),
+        ws / "src" / "pages" / "index.astro": render_index_astro(product_name, mission, product_id),
         ws / "src" / "styles" / "global.css": GLOBAL_CSS,
         ws / "src" / "lib" / "types.ts": TYPES_TS,
-        ws / "src" / "lib" / "storage.ts": STORAGE_TS,
+        ws / "src" / "lib" / "storage.ts": render_storage_ts(product_id),
         ws / "public" / "styles" / "global.css": GLOBAL_CSS,
         ws / "public" / "scripts" / "app.js": APP_JS,
     }

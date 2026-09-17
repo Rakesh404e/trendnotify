@@ -12,6 +12,7 @@ from orchestrator.core.agent import AgentDescriptor, AgentRole
 from orchestrator.core.engineering import ImplementationResult
 from orchestrator.core.task import Task, TaskResult
 from orchestrator.products.initializer import ProductInitializer
+from orchestrator.products.synthesizer import UniversalProductSynthesizer
 from orchestrator.products.templates.web_astro import write_web_astro_template
 from orchestrator.security.capabilities import Capability
 
@@ -60,13 +61,7 @@ class DeveloperAgent:
         file_modifications = payload.get("file_modifications")
         modified_files: list[str] = []
 
-        # 0. Autonomous Synthesis for TaskBoard / Web Products
-        is_taskboard = (
-            task.product_id == "taskboard"
-            or "taskboard" in task.title.lower()
-            or "taskboard" in str(payload.get("mission", "")).lower()
-            or "taskboard" in str(payload.get("description", "")).lower()
-        )
+        # 0. Autonomous Synthesis for ANY Product / Web Application
         is_campuspulse = (
             task.product_id == "campuspulse"
             or "campuspulse" in task.title.lower()
@@ -75,42 +70,7 @@ class DeveloperAgent:
         )
 
         if not file_modifications:
-            if is_taskboard:
-                ws_dir = self.repo_dir / "workspaces" / "taskboard"
-                initializer = ProductInitializer(base_workspace_dir=self.repo_dir / "workspaces")
-                initializer.initialize_web_product(
-                    product_id="taskboard",
-                    product_name="TaskBoard",
-                    mission=str(payload.get("mission") or "Build modern task orchestration web application in Astro, Tailwind, and TypeScript."),
-                )
-                write_web_astro_template(ws_dir)
-
-                test_dir = self.repo_dir / "tests"
-                test_dir.mkdir(parents=True, exist_ok=True)
-                if not test_target:
-                    test_target = "tests/test_taskboard.py"
-
-                modified_files.extend([
-                    "workspaces/taskboard/package.json",
-                    "workspaces/taskboard/tsconfig.json",
-                    "workspaces/taskboard/astro.config.mjs",
-                    "workspaces/taskboard/tailwind.config.mjs",
-                    "workspaces/taskboard/wrangler.toml",
-                    "workspaces/taskboard/docs/tech_research.md",
-                    "workspaces/taskboard/docs/architecture.md",
-                    "workspaces/taskboard/docs/requirements.md",
-                    "workspaces/taskboard/docs/deployment.md",
-                    "workspaces/taskboard/src/layouts/Layout.astro",
-                    "workspaces/taskboard/src/pages/index.astro",
-                    "workspaces/taskboard/src/styles/global.css",
-                    "workspaces/taskboard/src/lib/types.ts",
-                    "workspaces/taskboard/src/lib/storage.ts",
-                    "workspaces/taskboard/public/scripts/app.js",
-                    "workspaces/taskboard/public/styles/global.css",
-                    "tests/test_taskboard.py",
-                ])
-
-            elif is_campuspulse:
+            if is_campuspulse:
                 ws_dir = self.repo_dir / "workspaces" / "campuspulse"
                 test_dir = self.repo_dir / "tests"
                 ws_dir.mkdir(parents=True, exist_ok=True)
@@ -124,6 +84,15 @@ class DeveloperAgent:
 
                 if not test_target:
                     test_target = "tests/test_campuspulse.py"
+            else:
+                # Universal autonomous synthesis for taskboard or any general-purpose product
+                synthesizer = UniversalProductSynthesizer(repo_dir=self.repo_dir)
+                synthesized = synthesizer.synthesize(task)
+                modified_files.extend(synthesized)
+
+                if not test_target:
+                    clean_test_id = clean_pid.replace("-", "_")
+                    test_target = f"tests/test_{clean_test_id}.py"
 
         # 1. Create or switch to feature branch
         try:
