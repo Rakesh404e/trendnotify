@@ -1,3 +1,9 @@
 name = "create-test-objective-called"
-compatibility_date = "2024-01-01"
 pages_build_output_dir = "dist"
+compatibility_date = "2024-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "create_test_objective_called_db"
+database_id = "preview-create-test-objective-called-d1"
+migrations_dir = "db/migrations"

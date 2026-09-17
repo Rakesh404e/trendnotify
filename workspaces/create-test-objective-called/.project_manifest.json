@@ -37,5 +37,51 @@
     "wrangler.toml"
   ],
   "validation_passed": true,
-  "created_at": "2026-09-17T17:13:02.132087+00:00"
+  "backend_runtime": "Cloudflare Workers / Pages Functions",
+  "api_routes": [
+    "/api/createtestobjectivecalleds",
+    "/api/createtestobjectivecalleds/:id"
+  ],
+  "domain_entities": [
+    "CreateTestObjectiveCalled"
+  ],
+  "database_schema": {
+    "createtestobjectivecalleds": [
+      "id",
+      "title",
+      "description",
+      "status",
+      "priority",
+      "created_at",
+      "updated_at"
+    ]
+  },
+  "migrations": [
+    "db/migrations/0001_initial.sql"
+  ],
+  "bindings": {
+    "DB": "create_test_objective_called_db"
+  },
+  "required_capabilities": [
+    "browser.navigate",
+    "d1.migrate",
+    "deployment.cloudflare.preview"
+  ],
+  "required_skills": [
+    "skill-astro-web-01",
+    "skill-cloudflare-d1-fullstack",
+    "skill-design-impeccable",
+    "skill-tailwind-astro-01"
+  ],
+  "qa_requirements": [
+    "api.crud",
+    "browser.visual_overflow",
+    "security.sql_injection"
+  ],
+  "security_requirements": [
+    "least_privilege",
+    "safe_parameterized_queries",
+    "strict_csp"
+  ],
+  "created_at": "2026-09-17T18:49:04.211875+00:00"
 }
