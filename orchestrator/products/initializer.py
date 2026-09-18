@@ -48,12 +48,22 @@ class ProjectStructureManifest:
     required_skills: tuple[str, ...] = ()
     qa_requirements: tuple[str, ...] = ()
     security_requirements: tuple[str, ...] = ()
+    authentication_required: bool = False
+    identity_model: str = "none"
+    tenancy_model: str = "none"
+    roles: tuple[str, ...] = ()
+    permissions: tuple[str, ...] = ()
+    protected_routes: tuple[str, ...] = ()
+    protected_api_routes: tuple[str, ...] = ()
+    tenant_scoped_entities: tuple[str, ...] = ()
+    authorization_matrix: Mapping[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "tech_stack", MappingProxyType(dict(self.tech_stack)))
         object.__setattr__(self, "database_schema", MappingProxyType(dict(self.database_schema)))
         object.__setattr__(self, "bindings", MappingProxyType(dict(self.bindings)))
+        object.__setattr__(self, "authorization_matrix", MappingProxyType(dict(self.authorization_matrix)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -75,6 +85,15 @@ class ProjectStructureManifest:
             "required_skills": list(self.required_skills),
             "qa_requirements": list(self.qa_requirements),
             "security_requirements": list(self.security_requirements),
+            "authentication_required": self.authentication_required,
+            "identity_model": self.identity_model,
+            "tenancy_model": self.tenancy_model,
+            "roles": list(self.roles),
+            "permissions": list(self.permissions),
+            "protected_routes": list(self.protected_routes),
+            "protected_api_routes": list(self.protected_api_routes),
+            "tenant_scoped_entities": list(self.tenant_scoped_entities),
+            "authorization_matrix": dict(self.authorization_matrix),
             "created_at": self.created_at.isoformat(),
         }
 
@@ -101,6 +120,15 @@ class ProjectStructureManifest:
             required_skills=tuple(str(s) for s in data.get("required_skills", ())),
             qa_requirements=tuple(str(q) for q in data.get("qa_requirements", ())),
             security_requirements=tuple(str(s) for s in data.get("security_requirements", ())),
+            authentication_required=bool(data.get("authentication_required", False)),
+            identity_model=str(data.get("identity_model", "none")),
+            tenancy_model=str(data.get("tenancy_model", "none")),
+            roles=tuple(str(r) for r in data.get("roles", ())),
+            permissions=tuple(str(p) for p in data.get("permissions", ())),
+            protected_routes=tuple(str(r) for r in data.get("protected_routes", ())),
+            protected_api_routes=tuple(str(r) for r in data.get("protected_api_routes", ())),
+            tenant_scoped_entities=tuple(str(e) for e in data.get("tenant_scoped_entities", ())),
+            authorization_matrix=data.get("authorization_matrix") or {},
             created_at=dt,
         )
 
@@ -271,6 +299,15 @@ class ProductInitializer:
         required_skills: Sequence[str] = (),
         qa_requirements: Sequence[str] = (),
         security_requirements: Sequence[str] = (),
+        authentication_required: bool = False,
+        identity_model: str = "none",
+        tenancy_model: str = "none",
+        roles: Sequence[str] = (),
+        permissions: Sequence[str] = (),
+        protected_routes: Sequence[str] = (),
+        protected_api_routes: Sequence[str] = (),
+        tenant_scoped_entities: Sequence[str] = (),
+        authorization_matrix: Mapping[str, Any] | None = None,
     ) -> ProjectStructureManifest:
         """Executes the Hard CTO Sequence:
         RESEARCH -> ARCHITECTURE -> PRODUCTION-STYLE FILE STRUCTURE -> STRUCTURE VALIDATION -> SKILL ACQUISITION -> IMPLEMENTATION.
@@ -510,6 +547,47 @@ class ProductInitializer:
         (workspace / "README.md").write_text(readme, encoding="utf-8")
         files_created.append("README.md")
 
+        if authentication_required:
+            roles_str = ", ".join(roles) if roles else "owner, admin, member"
+            matrix_lines = []
+            for perm, allowed in (authorization_matrix or {}).items():
+                matrix_lines.append(f"| {perm} | {', '.join(allowed)} |")
+            matrix_table = "\n".join(matrix_lines) if matrix_lines else "| All | owner, admin |"
+
+            sec_md = (
+                f"# Security Specification: {product_name}\n\n"
+                f"## 1. Identity & Authentication Architecture\n"
+                f"- **Model**: {identity_model}\n"
+                f"- **Password Hashing**: Client-salted SHA-256 via Web Crypto API (Cloudflare Workers compatible)\n"
+                f"- **Credential Protection**: Zero plaintext storage, constant-time comparisons\n\n"
+                f"## 2. Session Management Architecture\n"
+                f"- **Strategy**: Server-managed stateful sessions with HttpOnly secure cookies\n"
+                f"- **Session Token**: 256-bit cryptographically secure random token, stored as SHA-256 hash in D1 `sessions` table\n"
+                f"- **Lifecycle**: Expiration enforcement, explicit server-side revocation on logout\n"
+                f"- **Storage**: Zero sensitive tokens in localStorage or client-side JavaScript\n\n"
+                f"## 3. Multi-Tenant Architecture & Boundary Isolation\n"
+                f"- **Model**: {tenancy_model}\n"
+                f"- **Tenant Resolution**: Derived exclusively from authenticated user session and `memberships` table\n"
+                f"- **Row-Level Enforcement**: Server-side parameterized queries (`WHERE organization_id = ?`)\n"
+                f"- **Client Input Rule**: Never trust client-supplied tenant_id or user_id\n\n"
+                f"## 4. Role-Based Access Control (RBAC)\n"
+                f"- **Roles**: {roles_str}\n"
+                f"- **Authorization Matrix**:\n\n"
+                f"| Operation / Permission | Permitted Roles |\n"
+                f"|---|---|\n"
+                f"{matrix_table}\n\n"
+                f"## 5. API Security & Protected Endpoints\n"
+                f"- **Protected Routes**: {', '.join(protected_api_routes)}\n"
+                f"- **Server Context**: `getAuthenticatedContext(context, {{ requireAuth, requiredRole }})` verifies session and tenant membership before executing any database operation\n"
+                f"- **Failure Modes**: 401 Unauthorized for missing/invalid sessions; 403 Forbidden for insufficient role or cross-tenant access; 404 Not Found for non-existent records within tenant\n\n"
+                f"## 6. Threat Model & Mitigation\n"
+                f"- **Cross-Tenant Leakage**: Prevented via server-enforced tenant predicates on all SELECT/UPDATE/DELETE queries\n"
+                f"- **IDOR (Insecure Direct Object References)**: Impossible because queries scope by `WHERE id = ? AND organization_id = ?`\n"
+                f"- **Credential Leaks**: Redacted in logs, never returned in API payloads\n"
+            )
+            (workspace / "docs" / "security.md").write_text(sec_md, encoding="utf-8")
+            files_created.append("docs/security.md")
+
         # 6. Validate Structure
         validation_ok = self.validate_structure(workspace)
 
@@ -532,6 +610,15 @@ class ProductInitializer:
             required_skills=tuple(sorted(required_skills)),
             qa_requirements=tuple(sorted(qa_requirements)),
             security_requirements=tuple(sorted(security_requirements)),
+            authentication_required=authentication_required,
+            identity_model=identity_model,
+            tenancy_model=tenancy_model,
+            roles=tuple(sorted(roles)),
+            permissions=tuple(sorted(permissions)),
+            protected_routes=tuple(sorted(protected_routes)),
+            protected_api_routes=tuple(sorted(protected_api_routes)),
+            tenant_scoped_entities=tuple(sorted(tenant_scoped_entities)),
+            authorization_matrix=dict(authorization_matrix or {}),
         )
 
         manifest_path = workspace / ".project_manifest.json"

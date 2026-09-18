@@ -102,6 +102,55 @@ class Capability(StrEnum):
     D1_MIGRATE = "d1.migrate"
     API_QA = "api.qa"
 
+    # Phase 21: End-to-End Authentication, Authorization & Multi-Tenant Isolation
+    AUTH_IDENTITY = "auth.identity"
+    AUTH_SESSION = "auth.session"
+    AUTH_AUTHORIZE = "auth.authorize"
+    TENANT_RESOLVE = "tenant.resolve"
+    TENANT_READ = "tenant.read"
+    TENANT_MANAGE = "tenant.manage"
+    RBAC_ENFORCE = "rbac.enforce"
+
+
+class CapabilityRegistry:
+    """Registers and validates all capabilities across the platform."""
+
+    def __init__(self) -> None:
+        self._registered: dict[str, Capability] = {}
+        for cap in Capability:
+            self._registered[cap.value] = cap
+
+    def register(self, capability: Capability) -> None:
+        self._registered[capability.value] = capability
+
+    def is_registered(self, capability: Capability | str) -> bool:
+        name = capability.value if isinstance(capability, Capability) else str(capability)
+        return name in self._registered
+
+    def get(self, capability: Capability | str) -> Capability | None:
+        name = capability.value if isinstance(capability, Capability) else str(capability)
+        return self._registered.get(name)
+
+    @property
+    def all_capabilities(self) -> tuple[Capability, ...]:
+        return tuple(self._registered.values())
+
+
+class DefaultCapabilityResolver:
+    """Resolves effective capabilities for an agent based on role and context."""
+
+    def __init__(self, registry: CapabilityRegistry | None = None) -> None:
+        self._registry = registry or CapabilityRegistry()
+
+    def resolve(self, agent_id: str, role: str = "member") -> tuple[str, ...]:
+        base: set[str] = set()
+        for cap in self._registry.all_capabilities:
+            if cap.value.startswith("runtime.") and role == "owner":
+                base.add(cap.value)
+            elif cap.value.startswith("product.") or cap.value.startswith("workspace."):
+                base.add(cap.value)
+        return tuple(sorted(base))
+
 
 def capability_name(capability: Capability | str) -> str:
     if isinstance(capability, Capability):
