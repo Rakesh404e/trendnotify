@@ -73,20 +73,54 @@ export function jsonResponse(data: any, status = 200): Response {{
 """
 
 
-def render_api_entity_ts(entity: DomainEntity) -> str:
+def render_api_entity_ts(entity: DomainEntity, model: DomainModel | None = None) -> str:
     """Generates a Cloudflare Pages Function endpoint for listing and creating entity records."""
     table = entity.table_name
     pk = entity.primary_key_field().name
     editable = entity.user_editable_fields()
-    field_names = [f.name for f in entity.fields]
 
     val_checks: list[str] = []
     for f in editable:
-        if not f.nullable:
+        if not f.nullable and f.name not in ("created_by", "organization_id", "workspace_id", "team_id"):
             val_checks.append(f'  if (body.{f.name} === undefined || body.{f.name} === null || body.{f.name} === "") {{ missing.push("{f.name}"); }}')
+
+    is_tenant_scoped = model is not None and model.auth_requirement.is_multi_tenant()
+    tenant_fk = model.auth_requirement.tenant_fk_field if is_tenant_scoped else ""
+
+    auth_import = 'import { getAuthenticatedContext } from "../../src/server/auth";' if is_tenant_scoped else ""
+    auth_check = """    const auth = await getAuthenticatedContext(context, { requireAuth: true });
+    if (!auth.authenticated) return auth.response!;
+    const tenantId = auth.tenant ? auth.tenant.id : "default";""" if is_tenant_scoped else ""
+
+    get_query = f"""    let query = 'SELECT * FROM "{table}" WHERE "{tenant_fk}" = ?';
+    const params: any[] = [tenantId];
+    if (search) {{
+      query += ' AND ("title" LIKE ? OR "name" LIKE ?)';
+      params.push(`%${{search}}%`, `%${{search}}%`);
+    }}
+    query += ' ORDER BY "created_at" DESC LIMIT 100';""" if is_tenant_scoped else f"""    let query = 'SELECT * FROM "{table}"';
+    const params: any[] = [];
+    if (search) {{
+      query += ' WHERE "title" LIKE ? OR "name" LIKE ?';
+      params.push(`%${{search}}%`, `%${{search}}%`);
+    }}
+    query += ' ORDER BY "created_at" DESC LIMIT 100';"""
+
+    insert_cols = ['"{pk}"']
+    if is_tenant_scoped:
+        insert_cols.append(f'"{tenant_fk}"')
+    insert_cols.extend([f'"{f.name}"' for f in editable if f.name != tenant_fk])
+    insert_cols.append('"created_at"')
+
+    insert_vals = ['id']
+    if is_tenant_scoped:
+        insert_vals.append('tenantId')
+    insert_vals.extend([f'body.{f.name}' for f in editable if f.name != tenant_fk])
+    insert_vals.append('createdAt')
 
     return f"""// Cloudflare Pages Function: /api/{table}
 import {{ getD1Database, jsonResponse, type EventContext }} from "../../src/server/db";
+{auth_import}
 
 // Handle CORS preflight
 export async function onRequestOptions(): Promise<Response> {{
@@ -95,7 +129,7 @@ export async function onRequestOptions(): Promise<Response> {{
     headers: {{
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, Cookie",
     }},
   }});
 }}
@@ -103,12 +137,12 @@ export async function onRequestOptions(): Promise<Response> {{
 // GET /api/{table} - List records with optional filtering
 export async function onRequestGet(context: EventContext): Promise<Response> {{
   try {{
+{auth_check}
     const db = getD1Database(context.env);
     const url = new URL(context.request.url);
     const search = url.searchParams.get("search")?.trim();
 
     if (!db) {{
-      // Fallback response for isolated previews without active D1 binding
       return jsonResponse({{
         success: true,
         data: [],
@@ -116,15 +150,7 @@ export async function onRequestGet(context: EventContext): Promise<Response> {{
       }});
     }}
 
-    let query = 'SELECT * FROM "{table}"';
-    const params: any[] = [];
-
-    if (search) {{
-      query += ' WHERE "title" LIKE ? OR "name" LIKE ?';
-      params.push(`%${{search}}%`, `%${{search}}%`);
-    }}
-
-    query += ' ORDER BY "created_at" DESC LIMIT 100';
+{get_query}
 
     const stmt = db.prepare(query);
     const bound = params.length > 0 ? stmt.bind(...params) : stmt;
@@ -143,6 +169,7 @@ export async function onRequestGet(context: EventContext): Promise<Response> {{
 // POST /api/{table} - Create record with validation
 export async function onRequestPost(context: EventContext): Promise<Response> {{
   try {{
+{auth_check}
     const db = getD1Database(context.env);
     let body: any;
     try {{
@@ -166,14 +193,13 @@ export async function onRequestPost(context: EventContext): Promise<Response> {{
     const createdAt = new Date().toISOString();
 
     if (!db) {{
-      // Echo created record for isolated preview mode
       const created = {{ ...body, id, created_at: createdAt, updated_at: createdAt }};
       return jsonResponse({{ success: true, data: created }}, 201);
     }}
 
-    const cols = ['"{pk}"', {", ".join([f'"{f.name}"' for f in editable])}, '"created_at"'];
+    const cols = [{", ".join(insert_cols)}];
     const placeholders = Array(cols.length).fill("?").join(", ");
-    const values = [id, {", ".join([f'body.{f.name}' for f in editable])}, createdAt];
+    const values = [{", ".join(insert_vals)}];
 
     const insertSql = `INSERT INTO "{table}" (${{cols.join(", ")}}) VALUES (${{placeholders}})`;
     await db.prepare(insertSql).bind(...values).run();
@@ -187,17 +213,40 @@ export async function onRequestPost(context: EventContext): Promise<Response> {{
 """
 
 
-def render_api_entity_detail_ts(entity: DomainEntity) -> str:
+def render_api_entity_detail_ts(entity: DomainEntity, model: DomainModel | None = None) -> str:
     """Generates a Cloudflare Pages Function endpoint for entity detail, update, and delete."""
     table = entity.table_name
     pk = entity.primary_key_field().name
     editable = entity.user_editable_fields()
 
-    update_clauses = [f'"{f.name}" = ?' for f in editable]
-    update_vals = [f"body.{f.name}" for f in editable]
+    is_tenant_scoped = model is not None and model.auth_requirement.is_multi_tenant()
+    tenant_fk = model.auth_requirement.tenant_fk_field if is_tenant_scoped else ""
+
+    update_editable = [f for f in editable if f.name != tenant_fk]
+    update_clauses = [f'"{f.name}" = ?' for f in update_editable]
+    update_vals = [f"body.{f.name}" for f in update_editable]
+
+    auth_import = 'import { getAuthenticatedContext } from "../../../src/server/auth";' if is_tenant_scoped else ""
+    auth_check = """    const auth = await getAuthenticatedContext(context, { requireAuth: true });
+    if (!auth.authenticated) return auth.response!;
+    const tenantId = auth.tenant ? auth.tenant.id : "default";""" if is_tenant_scoped else ""
+
+    lookup_sql = f'SELECT * FROM "{table}" WHERE "{pk}" = ? AND "{tenant_fk}" = ?' if is_tenant_scoped else f'SELECT * FROM "{table}" WHERE "{pk}" = ?'
+    lookup_params = "[id, tenantId]" if is_tenant_scoped else "[id]"
+
+    update_sql = f'UPDATE "{table}" SET {", ".join(update_clauses)}, "updated_at" = ? WHERE "{pk}" = ? AND "{tenant_fk}" = ?' if is_tenant_scoped else f'UPDATE "{table}" SET {", ".join(update_clauses)}, "updated_at" = ? WHERE "{pk}" = ?'
+    update_params = f'[{", ".join(update_vals)}, updatedAt, id, tenantId]' if is_tenant_scoped else f'[{", ".join(update_vals)}, updatedAt, id]'
+
+    delete_sql = f'DELETE FROM "{table}" WHERE "{pk}" = ? AND "{tenant_fk}" = ?' if is_tenant_scoped else f'DELETE FROM "{table}" WHERE "{pk}" = ?'
+    delete_params = "[id, tenantId]" if is_tenant_scoped else "[id]"
+
+    rbac_delete_check = """    if (auth.role === "member") {
+      return jsonResponse({ success: false, error: "Forbidden: delete requires owner or admin role" }, 403);
+    }""" if is_tenant_scoped else ""
 
     return f"""// Cloudflare Pages Function: /api/{table}/[id]
 import {{ getD1Database, jsonResponse, type EventContext }} from "../../../src/server/db";
+{auth_import}
 
 export async function onRequestOptions(): Promise<Response> {{
   return new Response(null, {{
@@ -205,7 +254,7 @@ export async function onRequestOptions(): Promise<Response> {{
     headers: {{
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, Cookie",
     }},
   }});
 }}
@@ -213,6 +262,7 @@ export async function onRequestOptions(): Promise<Response> {{
 // GET /api/{table}/:id
 export async function onRequestGet(context: EventContext): Promise<Response> {{
   try {{
+{auth_check}
     const db = getD1Database(context.env);
     const id = context.params.id as string;
 
@@ -220,7 +270,7 @@ export async function onRequestGet(context: EventContext): Promise<Response> {{
       return jsonResponse({{ success: true, data: {{ id, name: "Sample Detail" }} }});
     }}
 
-    const row = await db.prepare('SELECT * FROM "{table}" WHERE "{pk}" = ?').bind(id).first();
+    const row = await db.prepare('{lookup_sql}').bind(...{lookup_params}).first();
     if (!row) {{
       return jsonResponse({{ success: false, error: "Record not found" }}, 404);
     }}
@@ -234,6 +284,7 @@ export async function onRequestGet(context: EventContext): Promise<Response> {{
 // PUT /api/{table}/:id
 export async function onRequestPut(context: EventContext): Promise<Response> {{
   try {{
+{auth_check}
     const db = getD1Database(context.env);
     const id = context.params.id as string;
     let body: any;
@@ -247,11 +298,13 @@ export async function onRequestPut(context: EventContext): Promise<Response> {{
       return jsonResponse({{ success: true, data: {{ ...body, id }} }});
     }}
 
-    const updatedAt = new Date().toISOString();
-    const updateSql = 'UPDATE "{table}" SET {", ".join(update_clauses)}, "updated_at" = ? WHERE "{pk}" = ?';
-    const params = [{", ".join(update_vals)}, updatedAt, id];
+    const existing = await db.prepare('{lookup_sql}').bind(...{lookup_params}).first();
+    if (!existing) {{
+      return jsonResponse({{ success: false, error: "Record not found" }}, 404);
+    }}
 
-    const res = await db.prepare(updateSql).bind(...params).run();
+    const updatedAt = new Date().toISOString();
+    const res = await db.prepare('{update_sql}').bind(...{update_params}).run();
     return jsonResponse({{ success: true, data: {{ ...body, id, updated_at: updatedAt }} }});
   }} catch (err: any) {{
     return jsonResponse({{ success: false, error: err?.message || "Update error" }}, 500);
@@ -261,11 +314,17 @@ export async function onRequestPut(context: EventContext): Promise<Response> {{
 // DELETE /api/{table}/:id
 export async function onRequestDelete(context: EventContext): Promise<Response> {{
   try {{
+{auth_check}
+{rbac_delete_check}
     const db = getD1Database(context.env);
     const id = context.params.id as string;
 
     if (db) {{
-      await db.prepare('DELETE FROM "{table}" WHERE "{pk}" = ?').bind(id).run();
+      const existing = await db.prepare('{lookup_sql}').bind(...{lookup_params}).first();
+      if (!existing) {{
+        return jsonResponse({{ success: false, error: "Record not found" }}, 404);
+      }}
+      await db.prepare('{delete_sql}').bind(...{delete_params}).run();
     }}
 
     return jsonResponse({{ success: true, message: "Record deleted", id }});
@@ -366,11 +425,13 @@ def render_fullstack_index_astro(
     tokens: DesignSystemTokens,
 ) -> str:
     """Renders modern, responsive Astro frontend with design intelligence and live full-stack forms."""
-    primary_entity = model.entities[0]
+    primary_entity = model.primary_domain_entity()
     editable_fields = primary_entity.user_editable_fields()
 
     form_inputs: list[str] = []
     for f in editable_fields[:4]:  # Show top 4 editable fields
+        if f.name in ("organization_id", "workspace_id", "team_id", "created_by"):
+            continue
         input_type = "number" if f.data_type in ("INTEGER", "REAL") else "text"
         step = 'step="0.01"' if f.data_type == "REAL" else ""
         label = f.name.replace("_", " ").title()
@@ -389,11 +450,18 @@ def render_fullstack_index_astro(
 
     inputs_html = "\n".join(form_inputs)
 
+    auth_header_badges = """          <span id="tenant-badge" class="hidden sm:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-medium">
+            <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span> Workspace
+          </span>
+          <button id="logout-btn" class="hidden sm:inline-flex text-xs text-zinc-400 hover:text-white px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 transition-colors">
+            Logout
+          </button>""" if model.is_authenticated() else ""
+
     return f"""---
 import Layout from '../layouts/Layout.astro';
 ---
 
-<Layout title="{product_name} · Modern Full-Stack Platform">
+<Layout title="{product_name}  -  Modern Full-Stack Platform">
   <div class="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-blue-500 selection:text-white">
     <!-- Header Navigation -->
     <header class="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
@@ -411,6 +479,7 @@ import Layout from '../layouts/Layout.astro';
           <span id="api-status-badge" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> API Ready
           </span>
+{auth_header_badges}
         </div>
       </div>
     </header>
@@ -523,7 +592,7 @@ import Layout from '../layouts/Layout.astro';
               li.innerHTML = `
                 <div class="flex flex-col">
                   <span class="text-sm font-semibold text-zinc-200 group-hover:text-blue-400 transition-colors">${{title}}</span>
-                  <span class="text-xs text-zinc-500">${{date}} · <code class="text-zinc-600">${{item.id}}</code></span>
+                  <span class="text-xs text-zinc-500">${{date}}  -  <code class="text-zinc-600">${{item.id}}</code></span>
                 </div>
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/50">${{item.status || "active"}}</span>
@@ -580,6 +649,31 @@ import Layout from '../layouts/Layout.astro';
 
       // Initial fetch on mount
       fetchItems();
+
+      async function checkAuthStatus() {{
+        try {{
+          const res = await fetch("/api/auth/me");
+          const json = await res.json();
+          if (json.success && json.data) {{
+            const tenantBadge = document.getElementById("tenant-badge");
+            if (tenantBadge && json.data.tenant) {{
+              tenantBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span> ${{json.data.tenant.name || "Workspace"}}`;
+              tenantBadge.classList.remove("hidden");
+            }}
+            const logoutBtn = document.getElementById("logout-btn");
+            if (logoutBtn) {{
+              logoutBtn.classList.remove("hidden");
+              logoutBtn.addEventListener("click", async () => {{
+                await fetch("/api/auth/logout", {{ method: "POST" }});
+                window.location.href = "/login";
+              }});
+            }}
+          }}
+        }} catch (err) {{}}
+      }}
+      if ({str(model.is_authenticated()).lower()}) {{
+        checkAuthStatus();
+      }}
     </script>
   </div>
 </Layout>
@@ -597,4 +691,682 @@ binding = "DB"
 database_name = "{product_id.replace('-', '_')}_db"
 database_id = "preview-{product_id}-d1"
 migrations_dir = "db/migrations"
+"""
+
+
+def render_server_auth_ts(model: DomainModel) -> str:
+    """Renders server auth helper with Web Crypto SHA-256 and HttpOnly session cookies."""
+    auth_req = model.auth_requirement
+    tenant_table = auth_req.tenant_table_name or "organizations"
+    tenant_fk = auth_req.tenant_fk_field or "organization_id"
+
+    return f"""// Cloudflare Pages Functions Authentication & Tenant Isolation Middleware
+// Implements Web Crypto SHA-256 session token hashing, HttpOnly cookie resolution,
+// and strict server-side row-level isolation context.
+
+import {{ getD1Database, jsonResponse, type EventContext }} from "./db";
+
+export interface User {{
+  id: string;
+  email: string;
+  name: string;
+  created_at: string;
+}}
+
+export interface Tenant {{
+  id: string;
+  name: string;
+  slug: string;
+  owner_id: string;
+}}
+
+export interface Membership {{
+  id: string;
+  user_id: string;
+  {tenant_fk}: string;
+  role: "owner" | "admin" | "member";
+}}
+
+export interface AuthContext {{
+  authenticated: boolean;
+  user: User | null;
+  tenant: Tenant | null;
+  membership: Membership | null;
+  role: string | null;
+  permissions: string[];
+  response?: Response;
+}}
+
+export async function hashPassword(password: string): Promise<string> {{
+  const encoder = new TextEncoder();
+  const data = encoder.encode(password + "_trendnotify_salt_v21");
+  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+}}
+
+export async function hashToken(token: string): Promise<string> {{
+  const encoder = new TextEncoder();
+  const data = encoder.encode(token);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+}}
+
+export function parseCookies(cookieHeader: string | null): Record<string, string> {{
+  if (!cookieHeader) return {{}};
+  const cookies: Record<string, string> = {{}};
+  cookieHeader.split(";").forEach(part => {{
+    const [key, ...vals] = part.trim().split("=");
+    if (key) cookies[key] = decodeURIComponent(vals.join("="));
+  }});
+  return cookies;
+}}
+
+export function createSessionCookie(token: string, maxAge = 604800): string {{
+  return `session_token=${{token}}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${{maxAge}}`;
+}}
+
+export function clearSessionCookie(): string {{
+  return "session_token=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0";
+}}
+
+export async function getAuthenticatedContext(
+  context: EventContext,
+  options: {{ requireAuth?: boolean; requiredRole?: string }} = {{}}
+): Promise<AuthContext> {{
+  const cookieHeader = context.request.headers.get("Cookie");
+  const authHeader = context.request.headers.get("Authorization");
+  const cookies = parseCookies(cookieHeader);
+
+  let token = cookies["session_token"];
+  if (!token && authHeader && authHeader.startsWith("Bearer ")) {{
+    token = authHeader.substring(7).trim();
+  }}
+
+  if (!token) {{
+    if (options.requireAuth) {{
+      return {{
+        authenticated: false,
+        user: null,
+        tenant: null,
+        membership: null,
+        role: null,
+        permissions: [],
+        response: jsonResponse({{ success: false, error: "Unauthorized: session required" }}, 401),
+      }};
+    }}
+    return {{ authenticated: false, user: null, tenant: null, membership: null, role: null, permissions: [] }};
+  }}
+
+  const db = getD1Database(context.env);
+  if (!db) {{
+    // Standalone fallback for test environments without D1 binding
+    const mockUser: User = {{ id: "usr_mock_001", email: "user@example.com", name: "Mock User", created_at: new Date().toISOString() }};
+    const mockTenant: Tenant = {{ id: "org_mock_001", name: "Primary Organization", slug: "primary-org", owner_id: "usr_mock_001" }};
+    const mockMembership: Membership = {{ id: "mem_mock_001", user_id: "usr_mock_001", {tenant_fk}: "org_mock_001", role: "owner" }};
+    return {{
+      authenticated: true,
+      user: mockUser,
+      tenant: mockTenant,
+      membership: mockMembership,
+      role: "owner",
+      permissions: ["read", "create", "update", "delete", "manage_members"],
+    }};
+  }}
+
+  const tokenHash = await hashToken(token);
+  const session = await db.prepare(
+    'SELECT * FROM "sessions" WHERE "token_hash" = ? AND "expires_at" > ?'
+  ).bind(tokenHash, new Date().toISOString()).first<any>();
+
+  if (!session) {{
+    return {{
+      authenticated: false,
+      user: null,
+      tenant: null,
+      membership: null,
+      role: null,
+      permissions: [],
+      response: jsonResponse({{ success: false, error: "Unauthorized: invalid or expired session" }}, 401),
+    }};
+  }}
+
+  const user = await db.prepare(
+    'SELECT "id", "email", "name", "created_at" FROM "users" WHERE "id" = ?'
+  ).bind(session.user_id).first<User>();
+
+  if (!user) {{
+    return {{
+      authenticated: false,
+      user: null,
+      tenant: null,
+      membership: null,
+      role: null,
+      permissions: [],
+      response: jsonResponse({{ success: false, error: "Unauthorized: user not found" }}, 401),
+    }};
+  }}
+
+  // Resolve tenant and membership
+  const membership = await db.prepare(
+    'SELECT * FROM "memberships" WHERE "user_id" = ? LIMIT 1'
+  ).bind(user.id).first<any>();
+
+  let tenant: Tenant | null = null;
+  let role = "member";
+  if (membership) {{
+    role = membership.role || "member";
+    const tenantId = membership.{tenant_fk} || membership.organization_id || membership.workspace_id || membership.team_id;
+    if (tenantId) {{
+      tenant = await db.prepare(
+        'SELECT * FROM "{tenant_table}" WHERE "id" = ?'
+      ).bind(tenantId).first<Tenant>();
+    }}
+  }}
+
+  const permissions = role === "owner"
+    ? ["read", "create", "update", "delete", "manage_members"]
+    : role === "admin"
+      ? ["read", "create", "update", "manage_members"]
+      : ["read", "create"];
+
+  if (options.requiredRole && role !== options.requiredRole && role !== "owner") {{
+    return {{
+      authenticated: true,
+      user,
+      tenant,
+      membership,
+      role,
+      permissions,
+      response: jsonResponse({{ success: false, error: "Forbidden: insufficient role permissions" }}, 403),
+    }};
+  }}
+
+  return {{
+    authenticated: true,
+    user,
+    tenant,
+    membership,
+    role,
+    permissions,
+  }};
+}}
+"""
+
+
+def render_auth_register_ts(model: DomainModel) -> str:
+    """Renders /api/auth/register endpoint."""
+    auth_req = model.auth_requirement
+    tenant_table = auth_req.tenant_table_name or "organizations"
+    tenant_fk = auth_req.tenant_fk_field or "organization_id"
+    is_multi_tenant = auth_req.is_multi_tenant()
+
+    return f"""// Cloudflare Pages Function: /api/auth/register
+import {{ getD1Database, jsonResponse, type EventContext }} from "../../src/server/db";
+import {{ hashPassword, hashToken, createSessionCookie }} from "../../src/server/auth";
+
+export async function onRequestOptions(): Promise<Response> {{
+  return new Response(null, {{
+    status: 204,
+    headers: {{
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    }},
+  }});
+}}
+
+export async function onRequestPost(context: EventContext): Promise<Response> {{
+  try {{
+    const db = getD1Database(context.env);
+    let body: any;
+    try {{
+      body = await context.request.json();
+    }} catch {{
+      return jsonResponse({{ success: false, error: "Malformed JSON payload" }}, 400);
+    }}
+
+    const email = String(body.email || "").toLowerCase().trim();
+    const password = String(body.password || "");
+    const name = String(body.name || "").trim();
+    const orgNameInput = String(body.organization_name || body.tenant_name || "").trim();
+
+    if (!email || !password || !name) {{
+      return jsonResponse({{ success: false, error: "Missing required fields: email, password, name" }}, 400);
+    }}
+    if (password.length < 6) {{
+      return jsonResponse({{ success: false, error: "Password must be at least 6 characters" }}, 400);
+    }}
+
+    const userId = "usr_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").substring(0, 16) : Math.random().toString(36).substring(2, 14));
+    const now = new Date().toISOString();
+
+    if (!db) {{
+      const rawToken = "sess_mock_" + Math.random().toString(36).substring(2);
+      return new Response(JSON.stringify({{
+        success: true,
+        data: {{ user: {{ id: userId, email, name }}, tenant_id: "org_default" }},
+      }}), {{
+        status: 201,
+        headers: {{
+          "Content-Type": "application/json",
+          "Set-Cookie": createSessionCookie(rawToken),
+        }},
+      }});
+    }}
+
+    // Check duplicate
+    const existing = await db.prepare('SELECT "id" FROM "users" WHERE "email" = ?').bind(email).first();
+    if (existing) {{
+      return jsonResponse({{ success: false, error: "Email already registered" }}, 400);
+    }}
+
+    const pwdHash = await hashPassword(password);
+    await db.prepare(
+      'INSERT INTO "users" ("id", "email", "password_hash", "name", "created_at", "updated_at") VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(userId, email, pwdHash, name, now, now).run();
+
+    let tenantId = "";
+    if ({str(is_multi_tenant).lower()}) {{
+      tenantId = "org_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").substring(0, 16) : Math.random().toString(36).substring(2, 14));
+      const orgName = orgNameInput || (name + "'s Organization");
+      const slug = orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + tenantId.substring(4, 8);
+
+      await db.prepare(
+        'INSERT INTO "{tenant_table}" ("id", "name", "slug", "owner_id", "created_at", "updated_at") VALUES (?, ?, ?, ?, ?, ?)'
+      ).bind(tenantId, orgName, slug, userId, now, now).run();
+
+      const memId = "mem_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").substring(0, 16) : Math.random().toString(36).substring(2, 14));
+      await db.prepare(
+        'INSERT INTO "memberships" ("id", "user_id", "{tenant_fk}", "role", "created_at") VALUES (?, ?, ?, ?, ?)'
+      ).bind(memId, userId, tenantId, "owner", now).run();
+    }}
+
+    // Session
+    const rawToken = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `tok_${{Date.now()}}_${{Math.random().toString(36).substring(2)}}`;
+    const tokenHash = await hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+    const sessionId = "sess_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").substring(0, 16) : Math.random().toString(36).substring(2, 14));
+
+    await db.prepare(
+      'INSERT INTO "sessions" ("id", "user_id", "token_hash", "expires_at", "created_at") VALUES (?, ?, ?, ?, ?)'
+    ).bind(sessionId, userId, tokenHash, expiresAt, now).run();
+
+    return new Response(JSON.stringify({{
+      success: true,
+      data: {{
+        user: {{ id: userId, email, name }},
+        tenant_id: tenantId,
+      }},
+    }}), {{
+      status: 201,
+      headers: {{
+        "Content-Type": "application/json",
+        "Set-Cookie": createSessionCookie(rawToken),
+      }},
+    }});
+  }} catch (err: any) {{
+    return jsonResponse({{ success: false, error: err?.message || "Registration error" }}, 500);
+  }}
+}}
+"""
+
+
+def render_auth_login_ts(model: DomainModel) -> str:
+    """Renders /api/auth/login endpoint."""
+    return """// Cloudflare Pages Function: /api/auth/login
+import { getD1Database, jsonResponse, type EventContext } from "../../src/server/db";
+import { hashPassword, hashToken, createSessionCookie } from "../../src/server/auth";
+
+export async function onRequestOptions(): Promise<Response> {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    },
+  });
+}
+
+export async function onRequestPost(context: EventContext): Promise<Response> {
+  try {
+    const db = getD1Database(context.env);
+    let body: any;
+    try {
+      body = await context.request.json();
+    } catch {
+      return jsonResponse({ success: false, error: "Malformed JSON payload" }, 400);
+    }
+
+    const email = String(body.email || "").toLowerCase().trim();
+    const password = String(body.password || "");
+
+    if (!email || !password) {
+      return jsonResponse({ success: false, error: "Email and password required" }, 400);
+    }
+
+    if (!db) {
+      const rawToken = "sess_mock_" + Math.random().toString(36).substring(2);
+      return new Response(JSON.stringify({ success: true, data: { user: { email } } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Set-Cookie": createSessionCookie(rawToken) },
+      });
+    }
+
+    const pwdHash = await hashPassword(password);
+    const user = await db.prepare(
+      'SELECT "id", "email", "name" FROM "users" WHERE "email" = ? AND "password_hash" = ?'
+    ).bind(email, pwdHash).first<any>();
+
+    if (!user) {
+      return jsonResponse({ success: false, error: "Invalid email or password" }, 401);
+    }
+
+    const rawToken = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `tok_${Date.now()}`;
+    const tokenHash = await hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+    const sessionId = "sess_" + (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").substring(0, 16) : Math.random().toString(36).substring(2, 14));
+
+    await db.prepare(
+      'INSERT INTO "sessions" ("id", "user_id", "token_hash", "expires_at", "created_at") VALUES (?, ?, ?, ?, ?)'
+    ).bind(sessionId, user.id, tokenHash, expiresAt, new Date().toISOString()).run();
+
+    return new Response(JSON.stringify({
+      success: true,
+      data: { user },
+    }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Set-Cookie": createSessionCookie(rawToken),
+      },
+    });
+  } catch (err: any) {
+    return jsonResponse({ success: false, error: err?.message || "Login error" }, 500);
+  }
+}
+"""
+
+
+def render_auth_logout_ts() -> str:
+    """Renders /api/auth/logout endpoint."""
+    return """// Cloudflare Pages Function: /api/auth/logout
+import { getD1Database, jsonResponse, type EventContext } from "../../src/server/db";
+import { parseCookies, hashToken, clearSessionCookie } from "../../src/server/auth";
+
+export async function onRequestPost(context: EventContext): Promise<Response> {
+  try {
+    const cookies = parseCookies(context.request.headers.get("Cookie"));
+    const token = cookies["session_token"];
+    const db = getD1Database(context.env);
+
+    if (token && db) {
+      const tokenHash = await hashToken(token);
+      await db.prepare('DELETE FROM "sessions" WHERE "token_hash" = ?').bind(tokenHash).run();
+    }
+
+    return new Response(JSON.stringify({ success: true, message: "Logged out successfully" }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Set-Cookie": clearSessionCookie(),
+      },
+    });
+  } catch (err: any) {
+    return jsonResponse({ success: false, error: err?.message || "Logout error" }, 500);
+  }
+}
+"""
+
+
+def render_auth_me_ts(model: DomainModel) -> str:
+    """Renders /api/auth/me endpoint returning current user and tenant identity."""
+    return """// Cloudflare Pages Function: /api/auth/me
+import { jsonResponse, type EventContext } from "../../src/server/db";
+import { getAuthenticatedContext } from "../../src/server/auth";
+
+export async function onRequestGet(context: EventContext): Promise<Response> {
+  const auth = await getAuthenticatedContext(context, { requireAuth: true });
+  if (!auth.authenticated) {
+    return auth.response!;
+  }
+  return jsonResponse({
+    success: true,
+    data: {
+      user: auth.user,
+      tenant: auth.tenant,
+      role: auth.role,
+      permissions: auth.permissions,
+    },
+  });
+}
+"""
+
+
+def render_login_astro(product_name: str, model: DomainModel, tokens: DesignSystemTokens) -> str:
+    """Renders responsive Astro login page with design tokens."""
+    return f"""---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Sign In  -  {product_name}">
+  <div class="min-h-screen bg-zinc-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div class="sm:mx-auto sm:w-full sm:max-w-md text-center space-y-2">
+      <div class="inline-flex w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 items-center justify-center font-extrabold text-white text-lg shadow-xl shadow-blue-500/20 mb-2">
+        {product_name[:2].upper()}
+      </div>
+      <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">Sign in to your account</h2>
+      <p class="text-sm text-zinc-400">
+        Or <a href="/register" class="font-medium text-blue-400 hover:text-blue-300 transition-colors">create a new organization workspace</a>
+      </p>
+    </div>
+
+    <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
+      <div class="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-6 sm:p-8 backdrop-blur-xl shadow-2xl">
+        <form id="login-form" class="space-y-5">
+          <div id="auth-error" class="hidden text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 p-3 rounded-lg font-medium"></div>
+
+          <div>
+            <label for="email" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Email address</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              required
+              placeholder="you@company.com"
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+            />
+          </div>
+
+          <div>
+            <label for="password" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Password</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              placeholder="********"
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+            />
+          </div>
+
+          <button
+            type="submit"
+            id="login-btn"
+            class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm py-2.5 px-4 rounded-lg shadow-md shadow-blue-600/20 transition-all duration-150 active:scale-[0.98] flex items-center justify-center gap-2"
+          >
+            <span>Sign In to {product_name}</span>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      const form = document.getElementById("login-form") as HTMLFormElement;
+      const errorDiv = document.getElementById("auth-error") as HTMLDivElement;
+      const btn = document.getElementById("login-btn") as HTMLButtonElement;
+
+      form?.addEventListener("submit", async (e) => {{
+        e.preventDefault();
+        errorDiv.classList.add("hidden");
+        btn.disabled = true;
+        btn.innerText = "Signing in...";
+
+        const formData = new FormData(form);
+        const payload = Object.fromEntries(formData.entries());
+
+        try {{
+          const res = await fetch("/api/auth/login", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify(payload),
+          }});
+          const json = await res.json();
+          if (json.success) {{
+            window.location.href = "/";
+          }} else {{
+            errorDiv.innerText = json.error || "Authentication failed";
+            errorDiv.classList.remove("hidden");
+          }}
+        }} catch (err: any) {{
+          errorDiv.innerText = err?.message || "Network error";
+          errorDiv.classList.remove("hidden");
+        }} finally {{
+          btn.disabled = false;
+          btn.innerText = "Sign In to {product_name}";
+        }}
+      }});
+    </script>
+  </div>
+</Layout>
+"""
+
+
+def render_register_astro(product_name: str, model: DomainModel, tokens: DesignSystemTokens) -> str:
+    """Renders responsive Astro register page with organization setup."""
+    tenant_name = model.auth_requirement.tenant_entity_name or "Organization"
+    return f"""---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Register Workspace  -  {product_name}">
+  <div class="min-h-screen bg-zinc-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div class="sm:mx-auto sm:w-full sm:max-w-md text-center space-y-2">
+      <div class="inline-flex w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 items-center justify-center font-extrabold text-white text-lg shadow-xl shadow-blue-500/20 mb-2">
+        {product_name[:2].upper()}
+      </div>
+      <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">Create your {tenant_name}</h2>
+      <p class="text-sm text-zinc-400">
+        Already have an account? <a href="/login" class="font-medium text-blue-400 hover:text-blue-300 transition-colors">Sign in here</a>
+      </p>
+    </div>
+
+    <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
+      <div class="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-6 sm:p-8 backdrop-blur-xl shadow-2xl">
+        <form id="register-form" class="space-y-4">
+          <div id="auth-error" class="hidden text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 p-3 rounded-lg font-medium"></div>
+
+          <div>
+            <label for="name" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Full Name</label>
+            <input
+              id="name"
+              name="name"
+              type="text"
+              required
+              placeholder="Jane Doe"
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+            />
+          </div>
+
+          <div>
+            <label for="organization_name" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">{tenant_name} Name</label>
+            <input
+              id="organization_name"
+              name="organization_name"
+              type="text"
+              required
+              placeholder="Acme Corp"
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+            />
+          </div>
+
+          <div>
+            <label for="email" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Email address</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              required
+              placeholder="jane@acme.com"
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+            />
+          </div>
+
+          <div>
+            <label for="password" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">Password</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              required
+              placeholder="At least 6 characters"
+              class="w-full bg-zinc-900/90 border border-zinc-700/70 rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+            />
+          </div>
+
+          <button
+            type="submit"
+            id="register-btn"
+            class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm py-2.5 px-4 rounded-lg shadow-md shadow-blue-600/20 transition-all duration-150 active:scale-[0.98] flex items-center justify-center gap-2 mt-2"
+          >
+            <span>Create Account & Workspace</span>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      const form = document.getElementById("register-form") as HTMLFormElement;
+      const errorDiv = document.getElementById("auth-error") as HTMLDivElement;
+      const btn = document.getElementById("register-btn") as HTMLButtonElement;
+
+      form?.addEventListener("submit", async (e) => {{
+        e.preventDefault();
+        errorDiv.classList.add("hidden");
+        btn.disabled = true;
+        btn.innerText = "Creating workspace...";
+
+        const formData = new FormData(form);
+        const payload = Object.fromEntries(formData.entries());
+
+        try {{
+          const res = await fetch("/api/auth/register", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify(payload),
+          }});
+          const json = await res.json();
+          if (json.success) {{
+            window.location.href = "/";
+          }} else {{
+            errorDiv.innerText = json.error || "Registration failed";
+            errorDiv.classList.remove("hidden");
+          }}
+        }} catch (err: any) {{
+          errorDiv.innerText = err?.message || "Network error";
+          errorDiv.classList.remove("hidden");
+        }} finally {{
+          btn.disabled = false;
+          btn.innerText = "Create Account & Workspace";
+        }}
+      }});
+    </script>
+  </div>
+</Layout>
 """

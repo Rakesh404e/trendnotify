@@ -22,11 +22,18 @@ from orchestrator.products.initializer import ProductInitializer
 from orchestrator.products.templates.fullstack_astro import (
     render_api_entity_detail_ts,
     render_api_entity_ts,
+    render_auth_login_ts,
+    render_auth_logout_ts,
+    render_auth_me_ts,
+    render_auth_register_ts,
     render_d1_migration,
     render_frontend_api_ts,
     render_frontend_types_ts,
     render_fullstack_index_astro,
     render_fullstack_wrangler_toml,
+    render_login_astro,
+    render_register_astro,
+    render_server_auth_ts,
     render_server_db_ts,
 )
 from orchestrator.products.templates.web_astro import render_storage_ts, write_web_astro_template
@@ -60,7 +67,20 @@ class UniversalProductSynthesizer:
 
     def generate_product_tests(self, product_id: str, product_name: str, model: DomainModel) -> str:
         """Generates a strict, standalone full-stack unit and API test suite for the synthesized product."""
-        primary_entity = model.entities[0]
+        primary_entity = model.primary_domain_entity()
+        auth_test_method = ""
+        if model.is_authenticated():
+            auth_test_method = """
+    def test_authentication_and_tenant_security(self) -> None:
+        \"\"\"Verifies that security architecture, auth routes, and server context are synthesized.\"\"\"
+        self.assertTrue((self.ws_dir / "docs" / "security.md").is_file(), "Missing docs/security.md")
+        self.assertTrue((self.ws_dir / "src" / "server" / "auth.ts").is_file(), "Missing src/server/auth.ts")
+        self.assertTrue((self.ws_dir / "functions" / "api" / "auth" / "register.ts").is_file(), "Missing auth register")
+        self.assertTrue((self.ws_dir / "functions" / "api" / "auth" / "login.ts").is_file(), "Missing auth login")
+        self.assertTrue((self.ws_dir / "src" / "pages" / "login.astro").is_file(), "Missing login page")
+        self.assertTrue((self.ws_dir / "src" / "pages" / "register.astro").is_file(), "Missing register page")
+"""
+
         return f'''"""Automated verification suite for {product_name} ({product_id})."""
 
 from __future__ import annotations
@@ -141,7 +161,7 @@ class Test{product_id.replace("-", "").replace("_", "").title()}Product(unittest
         self.assertIn('pages_build_output_dir = "dist"', content)
         self.assertIn('[[d1_databases]]', content)
         self.assertIn('binding = "DB"', content)
-
+{auth_test_method}
 
 if __name__ == "__main__":
     unittest.main()
@@ -156,11 +176,19 @@ if __name__ == "__main__":
         logger.info("UniversalProductSynthesizer: initiating full-stack synthesis for %s (%s)", clean_pid, product_name)
 
         # 1. Domain Modeling & Entity Derivation (Hard CTO Invariant: Domain -> Data Model -> API -> UI)
-        model = self.domain_deriver.derive_model(clean_pid, product_name, mission)
+        model = self.domain_deriver.derive_model(clean_pid, product_name, mission, payload=task.payload)
         tokens = DesignSystemTokens()
 
         # Build full-stack metadata for manifest
-        api_routes = [f"/api/{e.table_name}" for e in model.entities] + [f"/api/{e.table_name}/:id" for e in model.entities]
+        is_auth = model.is_authenticated()
+        auth_req = model.auth_requirement
+
+        auth_routes = ["/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/me"] if is_auth else []
+        protected_api_routes = [f"/api/{e.table_name}" for e in model.entities if e.table_name not in ("users", "sessions")] + [f"/api/{e.table_name}/:id" for e in model.entities if e.table_name not in ("users", "sessions")] if is_auth else []
+        protected_routes = ["/", "/dashboard"] if is_auth else []
+        tenant_entities = [e.name for e in model.entities if any(f.name == auth_req.tenant_fk_field for f in e.fields)] if is_auth else []
+
+        api_routes = auth_routes + [f"/api/{e.table_name}" for e in model.entities] + [f"/api/{e.table_name}/:id" for e in model.entities]
         domain_entities = [e.name for e in model.entities]
         schema_dict = {
             e.table_name: [f.name for f in e.fields]
@@ -169,7 +197,14 @@ if __name__ == "__main__":
         migrations = ["db/migrations/0001_initial.sql"]
         bindings = {"DB": f"{clean_pid.replace('-', '_')}_db"}
         req_caps = ["deployment.cloudflare.preview", "d1.migrate", "browser.navigate"]
+        if is_auth:
+            req_caps.extend(["auth.identity", "auth.session", "tenant.resolve", "rbac.enforce"])
         req_skills = ["skill-astro-web-01", "skill-tailwind-astro-01", "skill-cloudflare-d1-fullstack", "skill-design-impeccable"]
+        qa_reqs = ["api.crud", "browser.visual_overflow", "security.sql_injection"]
+        sec_reqs = ["safe_parameterized_queries", "strict_csp", "least_privilege"]
+        if is_auth:
+            qa_reqs.extend(["security.cross_tenant_isolation", "security.auth_bypass", "security.session_revocation"])
+            sec_reqs.extend(["row_level_tenant_isolation", "httponly_session_cookies", "webcrypto_password_hashing"])
 
         # 2. Architecture & Production Structure Initialization
         manifest = self.initializer.initialize_web_product(
@@ -184,8 +219,17 @@ if __name__ == "__main__":
             bindings=bindings,
             required_capabilities=req_caps,
             required_skills=req_skills,
-            qa_requirements=["api.crud", "browser.visual_overflow", "security.sql_injection"],
-            security_requirements=["safe_parameterized_queries", "strict_csp", "least_privilege"],
+            qa_requirements=qa_reqs,
+            security_requirements=sec_reqs,
+            authentication_required=is_auth,
+            identity_model=auth_req.identity_provider if is_auth else "none",
+            tenancy_model=auth_req.tenancy_type if is_auth else "none",
+            roles=auth_req.roles if is_auth else (),
+            permissions=tuple(auth_req.authorization_matrix.keys()) if is_auth else (),
+            protected_routes=protected_routes,
+            protected_api_routes=protected_api_routes,
+            tenant_scoped_entities=tenant_entities,
+            authorization_matrix=dict(auth_req.authorization_matrix) if is_auth else {},
         )
 
         for rel_file in manifest.files_created:
@@ -210,21 +254,38 @@ if __name__ == "__main__":
         for entity in model.entities:
             # Collection handler: /api/[table].ts
             entity_ep_file = functions_api_dir / f"{entity.table_name}.ts"
-            entity_ep_file.write_text(render_api_entity_ts(entity), encoding="utf-8")
+            entity_ep_file.write_text(render_api_entity_ts(entity, model), encoding="utf-8")
             modified_files.append(f"workspaces/{clean_pid}/functions/api/{entity.table_name}.ts")
 
             # Detail handler: /api/[table]/[id].ts
             entity_detail_dir = functions_api_dir / entity.table_name
             entity_detail_dir.mkdir(parents=True, exist_ok=True)
             detail_ep_file = entity_detail_dir / "[id].ts"
-            detail_ep_file.write_text(render_api_entity_detail_ts(entity), encoding="utf-8")
+            detail_ep_file.write_text(render_api_entity_detail_ts(entity, model), encoding="utf-8")
             modified_files.append(f"workspaces/{clean_pid}/functions/api/{entity.table_name}/[id].ts")
 
-        # C. Server D1 Database Client Helper
+        # C. Server D1 Database Client Helper & Auth Middleware
         server_dir = ws_dir / "src" / "server"
         server_dir.mkdir(parents=True, exist_ok=True)
         (server_dir / "db.ts").write_text(render_server_db_ts(clean_pid), encoding="utf-8")
         modified_files.append(f"workspaces/{clean_pid}/src/server/db.ts")
+
+        if is_auth:
+            server_auth_file = server_dir / "auth.ts"
+            server_auth_file.write_text(render_server_auth_ts(model), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/src/server/auth.ts")
+
+            # Auth API endpoints: functions/api/auth/{register,login,logout,me}.ts
+            auth_api_dir = functions_api_dir / "auth"
+            auth_api_dir.mkdir(parents=True, exist_ok=True)
+            (auth_api_dir / "register.ts").write_text(render_auth_register_ts(model), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/functions/api/auth/register.ts")
+            (auth_api_dir / "login.ts").write_text(render_auth_login_ts(model), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/functions/api/auth/login.ts")
+            (auth_api_dir / "logout.ts").write_text(render_auth_logout_ts(), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/functions/api/auth/logout.ts")
+            (auth_api_dir / "me.ts").write_text(render_auth_me_ts(model), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/functions/api/auth/me.ts")
 
         # D. Frontend TypeScript Types & API Client SDK
         lib_dir = ws_dir / "src" / "lib"
@@ -244,6 +305,12 @@ if __name__ == "__main__":
             encoding="utf-8",
         )
         modified_files.append(f"workspaces/{clean_pid}/src/pages/index.astro")
+
+        if is_auth:
+            (pages_dir / "login.astro").write_text(render_login_astro(product_name, model, tokens), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/src/pages/login.astro")
+            (pages_dir / "register.astro").write_text(render_register_astro(product_name, model, tokens), encoding="utf-8")
+            modified_files.append(f"workspaces/{clean_pid}/src/pages/register.astro")
 
         layouts_dir = ws_dir / "src" / "layouts"
         layouts_dir.mkdir(parents=True, exist_ok=True)

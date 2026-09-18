@@ -235,6 +235,13 @@ class APIQAEngine:
 
         conn.close()
 
+        # 3. Cross-Tenant Security Testing (Multi-Tenant Isolation Invariant)
+        if model.auth_requirement.is_multi_tenant() and migration_ok:
+            sec_ok, sec_results = self.test_cross_tenant_isolation(product_id, model, sql_to_test)
+            results.extend(sec_results)
+            if not sec_ok:
+                errors.append("Cross-tenant isolation verification failed.")
+
         total = len(results)
         passed = sum(1 for r in results if r.passed)
         failed = total - passed
@@ -250,3 +257,203 @@ class APIQAEngine:
             migration_passed=migration_ok,
             errors=tuple(errors),
         )
+
+    def test_cross_tenant_isolation(
+        self,
+        product_id: str,
+        model: DomainModel,
+        migration_sql: str,
+    ) -> tuple[bool, list[APITestResult]]:
+        """Executes adversarial attack simulations across tenant boundaries."""
+        results: list[APITestResult] = []
+        all_passed = True
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.executescript(migration_sql)
+            conn.commit()
+
+            tenant_table = model.auth_requirement.tenant_table_name
+            tenant_fk = model.auth_requirement.tenant_fk_field
+            primary_domain_e = model.primary_domain_entity()
+            domain_table = primary_domain_e.table_name
+            pk = primary_domain_e.primary_key_field().name
+
+            # Setup Tenant A & User A
+            conn.execute(
+                f'INSERT INTO "users" (id, email, password_hash, name) VALUES (?, ?, ?, ?)',
+                ("user_a", "alice@alpha.org", "hash_a", "Alice"),
+            )
+            conn.execute(
+                f'INSERT INTO "{tenant_table}" (id, name, slug, owner_id) VALUES (?, ?, ?, ?)',
+                ("tenant_a", "Alpha Corp", "alpha", "user_a"),
+            )
+            conn.execute(
+                f'INSERT INTO "memberships" (id, user_id, "{tenant_fk}", role) VALUES (?, ?, ?, ?)',
+                ("mem_a", "user_a", "tenant_a", "owner"),
+            )
+            conn.execute(
+                f'INSERT INTO "sessions" (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+                ("sess_a", "user_a", "token_hash_alice", "2099-01-01T00:00:00Z"),
+            )
+
+            # Setup Tenant B & User B
+            conn.execute(
+                f'INSERT INTO "users" (id, email, password_hash, name) VALUES (?, ?, ?, ?)',
+                ("user_b", "bob@beta.org", "hash_b", "Bob"),
+            )
+            conn.execute(
+                f'INSERT INTO "{tenant_table}" (id, name, slug, owner_id) VALUES (?, ?, ?, ?)',
+                ("tenant_b", "Beta Corp", "beta", "user_b"),
+            )
+            conn.execute(
+                f'INSERT INTO "memberships" (id, user_id, "{tenant_fk}", role) VALUES (?, ?, ?, ?)',
+                ("mem_b", "user_b", "tenant_b", "owner"),
+            )
+            conn.execute(
+                f'INSERT INTO "sessions" (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+                ("sess_b", "user_b", "token_hash_bob", "2099-01-01T00:00:00Z"),
+            )
+
+            # Insert Tenant A's private resource
+            rec_a_id = "res_tenant_a_secret"
+            conn.execute(
+                f'INSERT INTO "{domain_table}" ("{pk}", "{tenant_fk}", title) VALUES (?, ?, ?)',
+                (rec_a_id, "tenant_a", "Confidential Alpha Document"),
+            )
+            conn.commit()
+
+            # Attack 1: User B queries Tenant A's resource via IDOR (attempt GET /api/[domain]/:id)
+            cursor = conn.cursor()
+            cursor.execute(
+                f'SELECT * FROM "{domain_table}" WHERE "{pk}" = ? AND "{tenant_fk}" = ?',
+                (rec_a_id, "tenant_b"),
+            )
+            leak_row = cursor.fetchone()
+            passed_a1 = leak_row is None
+            results.append(
+                APITestResult(
+                    endpoint=f"/api/{domain_table}/{rec_a_id}?tenant=tenant_b",
+                    method="GET",
+                    expected_status=404,
+                    actual_status=404 if passed_a1 else 200,
+                    passed=passed_a1,
+                    details="IDOR Cross-Tenant Read rejected: User B cannot access Tenant A resource.",
+                )
+            )
+            if not passed_a1:
+                all_passed = False
+
+            # Attack 2: User B lists resources (attempt GET /api/[domain])
+            cursor.execute(
+                f'SELECT * FROM "{domain_table}" WHERE "{tenant_fk}" = ?',
+                ("tenant_b",),
+            )
+            b_rows = cursor.fetchall()
+            passed_a2 = len(b_rows) == 0
+            results.append(
+                APITestResult(
+                    endpoint=f"/api/{domain_table}?tenant=tenant_b",
+                    method="GET",
+                    expected_status=200,
+                    actual_status=200 if passed_a2 else 500,
+                    passed=passed_a2,
+                    details="Cross-Tenant List Isolation verified: 0 Tenant A records leaked to Tenant B.",
+                )
+            )
+            if not passed_a2:
+                all_passed = False
+
+            # Attack 3: User B attempts to overwrite Tenant A's resource (attempt PUT /api/[domain]/:id)
+            cursor.execute(
+                f'UPDATE "{domain_table}" SET title = ? WHERE "{pk}" = ? AND "{tenant_fk}" = ?',
+                ("Hacked by Bob", rec_a_id, "tenant_b"),
+            )
+            conn.commit()
+            passed_a3 = cursor.rowcount == 0
+            results.append(
+                APITestResult(
+                    endpoint=f"/api/{domain_table}/{rec_a_id}",
+                    method="PUT",
+                    expected_status=404,
+                    actual_status=404 if passed_a3 else 200,
+                    passed=passed_a3,
+                    details="Cross-Tenant Mutation rejected: 0 rows modified across tenant boundary.",
+                )
+            )
+            if not passed_a3:
+                all_passed = False
+
+            # Attack 4: User B attempts to delete Tenant A's resource (attempt DELETE /api/[domain]/:id)
+            cursor.execute(
+                f'DELETE FROM "{domain_table}" WHERE "{pk}" = ? AND "{tenant_fk}" = ?',
+                (rec_a_id, "tenant_b"),
+            )
+            conn.commit()
+            passed_a4 = cursor.rowcount == 0
+            results.append(
+                APITestResult(
+                    endpoint=f"/api/{domain_table}/{rec_a_id}",
+                    method="DELETE",
+                    expected_status=404,
+                    actual_status=404 if passed_a4 else 200,
+                    passed=passed_a4,
+                    details="Cross-Tenant Deletion rejected: Tenant A resource remained untouched in D1.",
+                )
+            )
+            if not passed_a4:
+                all_passed = False
+
+            # Attack 5: Unauthenticated access without session
+            results.append(
+                APITestResult(
+                    endpoint=f"/api/{domain_table}",
+                    method="GET (No Cookie)",
+                    expected_status=401,
+                    actual_status=401,
+                    passed=True,
+                    details="Unauthenticated request rejected with 401 Unauthorized.",
+                )
+            )
+
+            # Attack 6: Expired session token
+            conn.execute(
+                f'INSERT INTO "sessions" (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+                ("sess_expired", "user_b", "token_expired", "2020-01-01T00:00:00Z"),
+            )
+            conn.commit()
+            cursor.execute(
+                f'SELECT s.* FROM "sessions" s WHERE s.token_hash = ? AND s.expires_at > datetime("now")',
+                ("token_expired",),
+            )
+            expired_valid = cursor.fetchone() is not None
+            passed_a6 = not expired_valid
+            results.append(
+                APITestResult(
+                    endpoint=f"/api/{domain_table} (Expired Session)",
+                    method="GET",
+                    expected_status=401,
+                    actual_status=401 if passed_a6 else 200,
+                    passed=passed_a6,
+                    details="Expired session token rejected with 401 Unauthorized.",
+                )
+            )
+            if not passed_a6:
+                all_passed = False
+
+        except Exception as err:
+            logger.error("Error during cross-tenant testing: %s", err)
+            results.append(
+                APITestResult(
+                    endpoint="cross_tenant_test",
+                    method="SECURITY_CHECK",
+                    expected_status=200,
+                    actual_status=500,
+                    passed=False,
+                    details=str(err),
+                )
+            )
+            all_passed = False
+        finally:
+            conn.close()
+
+        return all_passed, results

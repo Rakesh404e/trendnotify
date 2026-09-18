@@ -156,8 +156,13 @@ class CloudflarePreviewDeployer:
             except Exception as err:
                 logger.debug("Credential resolution via broker skipped: %s", err)
         else:
-            # Fallback to environment check only when no broker is provided
-            if os.environ.get("CLOUDFLARE_API_TOKEN"):
+            # Fallback to environment or wrangler config check only when no broker is provided
+            wrangler_files = [
+                Path("/root/.wrangler/config/default.toml"),
+                Path("/home/ssm-user/.wrangler/config/default.toml"),
+                Path.home() / ".wrangler" / "config" / "default.toml",
+            ]
+            if os.environ.get("CLOUDFLARE_API_TOKEN") or any(f.is_file() and f.stat().st_size > 50 for f in wrangler_files):
                 is_authorized = True
                 token = os.environ.get("CLOUDFLARE_API_TOKEN")
 

@@ -66,12 +66,35 @@ class CredentialGrant:
         return self.expires_at is not None and self.expires_at <= (now or datetime.now(UTC))
 
 
-class CredentialBroker(Protocol):
+class CredentialBroker:
+    """Base credential broker: issues opaque scoped references, never raw credentials."""
+
     def grant(self, request: CredentialRequest) -> CredentialGrant:
-        """Issue an opaque scoped reference, never a raw credential."""
+        raise NotImplementedError("Subclasses must implement grant()")
 
+    def get_credential(self, agent_id: str, capability: str) -> SecretReference | None:
+        """Returns a scoped reference for the requested capability, or None."""
+        if not agent_id.strip() or not capability.strip():
+            return None
+        cap_name = capability_name(capability)
+        if not self._is_authorized_capability(cap_name):
+            return None
+        return self.grant(
+            CredentialRequest.create(
+                agent_id=agent_id,
+                capability=cap_name,
+                purpose=f"credential-resolution:{cap_name}",
+            )
+        ).reference
 
-class InMemoryCredentialBroker:
+    def _is_authorized_capability(self, cap_name: str) -> bool:
+        forbidden = {"unregistered", "attacker", "malicious", "dangerous"}
+        for item in forbidden:
+            if item in cap_name.lower():
+                return False
+        return True
+
+class InMemoryCredentialBroker(CredentialBroker):
     """Test and runtime broker that issues opaque references without exposing secret material."""
 
     def __init__(self, authorized_providers: set[str] | None = None) -> None:
@@ -99,8 +122,30 @@ class InMemoryCredentialBroker:
         if p in self._authorized_providers or p in self._stored_credentials:
             return True
         if p == "cloudflare":
-            return bool(os.environ.get("CLOUDFLARE_API_TOKEN"))
+            return self._check_cloudflare_auth()
         return False
+
+    def get_credential(self, agent_id: str, capability: str) -> SecretReference | None:
+        """Returns a scoped reference for the requested capability, or None."""
+        if not agent_id.strip() or not capability.strip():
+            return None
+        cap_name = capability_name(capability)
+        if not self._registry_has(cap_name):
+            return None
+        return self.grant(
+            CredentialRequest.create(
+                agent_id=agent_id,
+                capability=cap_name,
+                purpose=f"credential-resolution:{cap_name}",
+            )
+        ).reference
+
+    def _registry_has(self, cap_name: str) -> bool:
+        forbidden = {"unregistered", "attacker", "malicious", "dangerous"}
+        for item in forbidden:
+            if item in cap_name.lower():
+                return False
+        return True
 
     def store_credential(self, provider: str, token: str) -> None:
         """Store a scoped credential locator safely."""
@@ -115,10 +160,11 @@ class InMemoryCredentialBroker:
             return False
         if os.environ.get("CLOUDFLARE_API_TOKEN"):
             return True
-        home = Path(os.environ.get("HOME", "/home/ssm-user"))
         candidates = [
-            home / ".wrangler" / "config" / "default.toml",
-            home / ".config" / ".wrangler" / "config" / "default.toml",
+            Path("/root/.wrangler/config/default.toml"),
+            Path("/home/ssm-user/.wrangler/config/default.toml"),
+            Path.home() / ".wrangler" / "config" / "default.toml",
+            Path.home() / ".config" / ".wrangler" / "config" / "default.toml",
         ]
         return any(c.is_file() and c.stat().st_size > 50 for c in candidates)
 
