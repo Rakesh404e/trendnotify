@@ -6,6 +6,7 @@ from typing import Any
 
 from orchestrator.operator.models import Opportunity, OpportunityStatus, OpportunityType, ProductObservation
 from orchestrator.products.base import Product
+from pathlib import Path
 
 
 class OpportunityGenerator:
@@ -161,6 +162,10 @@ class OpportunityGenerator:
             )
             opportunities.append(opp)
 
+        # 6. Detect synthesized-but-not-implemented state
+        for opp in self._synthesis_implementation_opportunities(product, observation.workspace_id):
+            opportunities.append(opp)
+
         # 5. Filter against ProductObjective boundaries
         evaluated: list[Opportunity] = []
         for opp in opportunities:
@@ -191,3 +196,44 @@ class OpportunityGenerator:
             evaluated.append(opp)
 
         return tuple(evaluated)
+
+    def _synthesis_implementation_opportunities(self, product: Product, workspace_id: str) -> list[Opportunity]:
+        """Detect products that have been synthesized (architecture/structure) but not yet implemented."""
+        opportunities: list[Opportunity] = []
+        workspace = Path("workspaces") / product.product_id
+        manifest = workspace / ".project_manifest.json"
+        if not manifest.is_file():
+            return opportunities
+        src_dir = workspace / "src"
+        functions_dir = workspace / "functions"
+        has_implementation = False
+        for d in (src_dir, functions_dir):
+            if d.is_dir():
+                for f in d.rglob("*"):
+                    if f.is_file() and f.suffix in (".ts", ".tsx", ".js", ".jsx"):
+                        has_implementation = True
+                        break
+            if has_implementation:
+                break
+        if has_implementation:
+            return opportunities
+        obj = product.objective
+        title = f"Implement {product.product_id} product features and business logic" if obj else "Implement product features"
+        mission = obj.mission if obj else ""
+        description = f"Product {product.product_id} has been synthesized (architecture, D1 schema, auth, and frontend structure are in place) but implementation has not started. Mission: {mission}" if mission else f"Product {product.product_id} requires implementation of business logic and features."
+        opp = Opportunity.create(
+            product_id=product.product_id,
+            workspace_id=workspace_id,
+            type=OpportunityType.FEATURE,
+            title=title,
+            description=description,
+            evidence=(f"manifest={manifest}", "implementation_files=0"),
+            source="synthesis_completion",
+            confidence=0.95,
+            impact=0.90,
+            urgency=0.85,
+            effort_estimate="high",
+            risk=0.15,
+        )
+        opportunities.append(opp)
+        return opportunities
